@@ -371,6 +371,119 @@ class PlayTests(unittest.TestCase):
             g.SAVE_SLOT[0] = 7
             game._last_save.update(id=None, household=None)
 
+    # ------------------------------------------------------------ notes follow the game when it is saved
+    def fresh_memory(self):
+        import shutil
+        from simulka import game
+        shutil.rmtree(os.path.join(core.data_dir(), "memory"), ignore_errors=True)
+        game._last_save.update(id=None, household=None)
+
+    def play(self, slot, household=10, game_no=0):
+        """Load a game: its slot (0 = new, never saved), the household played, which game it is."""
+        g.SAVE_SLOT[0], g.HOUSEHOLD[0], g.GAME[0] = slot, household, game_no
+
+    def note(self, text):
+        g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
+        g.SHOWN[-1].press("Add a note about Mia...")
+        g.SHOWN[-1].type_and_ok(text)
+
+    def notes(self):
+        g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
+        return g.SHOWN[-1].body_text()
+
+    def restart(self):
+        from simulka import game
+        game._last_save.update(id=None, household=None)
+
+    def tearDown(self):
+        g.SAVE_SLOT[0], g.HOUSEHOLD[0], g.GAME[0] = 7, 10, 0
+        g.PersistenceService.FAIL[0] = False
+        self.fresh_memory()
+
+    def test_client_steps_note_survives_switching_saves(self):
+        """Note in save A, save, load save B, note there, load A again (it crashed), restart,
+        load A: A's note is there, B's isn't. Before 0.13.1 it was lost after "Save As", or
+        when A was a new game and B was played by the same household."""
+        cases = [(a_new, save_as, b_same_household)
+                 for a_new in (False, True) for save_as in (False, True) for b_same_household in (False, True)
+                 if not (a_new and save_as)]
+        for a_new, save_as, b_same_household in cases:
+            with self.subTest(a_new_game=a_new, save_as=save_as, b_same_household=b_same_household):
+                self.fresh_memory()
+                self.play(0 if a_new else 31)
+                self.note("note in A")
+                a_slot = 32 if (a_new or save_as) else 31
+                self.assertEqual(g.save_game(a_slot), 0)
+                self.play(40, household=10 if b_same_household else 20, game_no=1)
+                self.note("note in B")
+                self.assertIn("note in B", self.notes())
+                self.restart()                                  # the crash
+                self.play(a_slot)
+                body = self.notes()
+                self.assertIn("- note in A", body)
+                self.assertNotIn("note in B", body)
+
+    def test_saving_over_another_game_takes_its_place(self):
+        self.fresh_memory()
+        self.play(50, game_no=1)
+        self.note("from the old game")
+        self.play(60, household=20, game_no=2)
+        self.note("from the new game")
+        g.save_game(50)                                       # saved over the old game's slot
+        self.restart()
+        self.play(50, household=20, game_no=2)
+        body = self.notes()
+        self.assertIn("from the new game", body)
+        self.assertNotIn("from the old game", body)
+        self.assertTrue(os.path.isdir(os.path.join(core.data_dir(), "memory", "save_50_replaced")))
+
+    def test_autosave_slot_gets_the_notes_too(self):
+        self.fresh_memory()
+        self.play(31)
+        self.note("remember me")
+        g.save_game(31, auto_save_slot=90)
+        self.restart()
+        self.play(90)
+        self.assertIn("- remember me", self.notes())
+
+    def test_travel_keeps_the_notes(self):
+        self.fresh_memory()
+        self.play(31)
+        self.note("before travel")
+        g.save_game(0)                                        # the temporary save made for travel
+        self.assertEqual(g.SAVE_SLOT[0], 0)
+        self.assertIn("- before travel", self.notes())
+        self.note("after travel")
+        self.restart()
+        self.play(31)
+        self.assertIn("- before travel\n- after travel", self.notes())
+
+    def test_failed_save_moves_nothing(self):
+        self.fresh_memory()
+        self.play(31)
+        self.note("stays in 31")
+        g.PersistenceService.FAIL[0] = True
+        g.save_game(32)
+        self.assertFalse(os.path.isdir(os.path.join(core.data_dir(), "memory", "save_32")))
+
+    def test_notes_left_under_an_older_slot_come_back(self):
+        """Memory that 0.13.0 and older left behind after "Save As" is found by the Sims it's about."""
+        self.fresh_memory()
+        ai.add_note("31", "2", "left behind in slot 31")     # game 0, Mia's id is 2
+        ai.add_note("77", "1002", "another game")             # game 1: different Sim ids
+        self.play(32)
+        body = self.notes()
+        self.assertIn("- left behind in slot 31", body)
+        self.assertNotIn("another game", body)
+
+    def test_save_hook_is_installed_once(self):
+        from services.persistence_service import PersistenceService
+        g.load_zone()
+        g.load_zone()
+        hook = PersistenceService.save_game_gen
+        self.assertTrue(hook._simulka)
+        self.assertFalse(getattr(hook.__wrapped__, "_simulka", False))
+
     # ------------------------------------------------------------ console backup
     def test_console_backup(self):
         for name in ("chat", "chat.joke", "chat.settings", "chat.status", "chat.test", "chat.menu", "chat.help"):

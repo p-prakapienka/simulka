@@ -195,24 +195,92 @@ def setting():
 _last_save = {"id": None, "household": None}
 
 
-def save_id():
-    """Which game's memory to use: the save slot, or the household while a new game has no slot yet.
+def _current_key():
+    """(memory key, household) of the loaded game, without changing anything.
 
-    When the same game gets a new slot (its first save, or "Save As"), its notes and
-    conversations are brought along, so nothing seems to vanish after saving."""
+    The key is the save slot, or "household_<id>" while a new game has no slot yet. Travel
+    saves the game into a temporary slot 0; if the game then reports slot 0, keep the real
+    slot this household was using."""
     import services
     from simulka import ai
     slot = _try(lambda: services.get_persistence_service().get_save_slot_proto_buff().slot_id)
     household = _try(lambda: services.active_household_id(), 0) or 0
-    key = str(slot) if slot else ai.UNSAVED_PREFIX + str(household)
+    if slot:
+        return str(slot), household
+    last = _last_save
+    if household and last["household"] == household and last["id"] \
+            and not str(last["id"]).startswith(ai.UNSAVED_PREFIX):
+        return str(last["id"]), household
+    return ai.UNSAVED_PREFIX + str(household), household
+
+
+def _all_sim_ids():
+    import services
+    return [str(i.sim_id) for i in _try(lambda: list(services.sim_info_manager().get_all()), [])
+            if getattr(i, "sim_id", None)]
+
+
+def save_id():
+    """Which game's memory to use: the save slot, or the household while a new game has no slot yet.
+
+    Saving moves the memory along by itself (see install_save_hook). This also covers a game
+    saved while the hook wasn't there: a new game's first save, "Save As", and memory that
+    versions up to 0.13.0 left under an older slot."""
+    from simulka import ai
+    key, household = _current_key()
     last = _last_save
     same_game = last["household"] == household and household
     try:
         ai.carry_over_memory(last["id"] if same_game else None, key, household)
+        if not key.startswith(ai.UNSAVED_PREFIX):
+            ai.adopt_lost_memory(key, _all_sim_ids())
     except Exception as e:
         core.log_error("could not carry memory over to save %s: %r" % (key, e))
     last["id"], last["household"] = key, household
     return key
+
+
+def _after_save(before, save_game_data):
+    from simulka import ai
+    slot = getattr(save_game_data, "slot_id", 0)
+    targets = [str(t) for t in (slot, getattr(save_game_data, "auto_save_slot_id", None)) if t]
+    if not targets:
+        return  # slot 0: the temporary save the game makes when Sims travel
+    ai.follow_save(before[0], targets)
+    _last_save["id"], _last_save["household"] = targets[0], before[1]
+
+
+def install_save_hook():
+    """Notes and conversations follow the game into whatever slot it is saved to ("Save",
+    "Save As", saving over another game, autosave), at the moment it is saved. Before this,
+    they only followed when the notes were opened again before leaving that game."""
+    import inspect
+    from services.persistence_service import PersistenceService
+    original = PersistenceService.save_game_gen
+    if getattr(original, "_simulka", False):
+        return True
+    if not inspect.isgeneratorfunction(original):
+        core.log_error("save hook: the game's save_game_gen is not what Simulka expects; not hooked")
+        return False
+
+    def save_game_gen(self, timeline, save_game_data, *args, **kwargs):
+        before = None
+        try:
+            before = _current_key()
+        except Exception as e:
+            core.log_error("save hook: %r" % (e,))
+        result = yield from original(self, timeline, save_game_data, *args, **kwargs)
+        try:
+            if before is not None and int(result) == 0:   # SaveGameResult.SUCCESS
+                _after_save(before, save_game_data)
+        except Exception as e:
+            core.log_error("save hook: could not move memory to the new save: %r" % (e,))
+        return result
+
+    save_game_gen._simulka = True
+    save_game_gen.__wrapped__ = original
+    PersistenceService.save_game_gen = save_game_gen
+    return True
 
 
 def chat_request(actor_info, target_info, style="talk", message="", nearby=True):

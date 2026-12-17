@@ -8,6 +8,7 @@ open a Sim's menu, pick options, type into text boxes, press buttons.
 import enum
 import functools
 import sys
+import collections
 import types
 
 COMMANDS = {}
@@ -339,9 +340,12 @@ Mood_Playful = type("Mood_Playful", (), {})
 career_Adult_Painter = type("career_Adult_Painter", (), {"user_level": 4})
 
 
+GAME = [0]   # which game is loaded: Sims get different ids in different games (not in Save As copies)
+
+
 class FakeSimInfo:
     def __init__(self, sid, first, last, traits, household_id=10, human=True):
-        self.sim_id, self.first_name, self.last_name = sid, first, last
+        self._sid, self.first_name, self.last_name = sid, first, last
         self.household_id = household_id
         self.is_human = human
         self.age = types.SimpleNamespace(name="YOUNGADULT")
@@ -353,6 +357,10 @@ class FakeSimInfo:
         self.household = types.SimpleNamespace(name=last)
         self.Buffs = []
         self.sim = Sim(self)
+
+    @property
+    def sim_id(self):
+        return self._sid + 1000 * GAME[0]
 
     def get_sim_instance(self):
         return self.sim
@@ -381,9 +389,10 @@ _mod("relationships.global_relationship_tuning",
 
 _now = types.SimpleNamespace(hour=lambda: 18, minute=lambda: 5, day=lambda: 2)
 SAVE_SLOT = [7]   # 0 = a new game that hasn't been saved yet
+HOUSEHOLD = [10]  # the household the player controls in the loaded game
 _mod("services",
      active_sim_info=lambda: ALEX,
-     active_household_id=lambda: 10,
+     active_household_id=lambda: HOUSEHOLD[0],
      sim_info_manager=lambda: types.SimpleNamespace(
          get_all=lambda: [ALEX, MIA, BELLA, DOG],
          instanced_sims_gen=lambda: iter([ALEX.sim, MIA.sim, DOG.sim])),
@@ -396,6 +405,23 @@ _mod("services",
      current_region=lambda: type("Region_WillowCreek", (), {}),
      season_service=lambda: None)
 
+
+
+class PersistenceService:
+    """Same shape as the game's: save_game_gen is a generator, returns 0 (SUCCESS) when saved.
+    Slot 0 is the temporary save the game makes when Sims travel."""
+    FAIL = [False]
+
+    def save_game_gen(self, timeline, save_game_data, send_save_message=True, check_cooldown=False):
+        yield "saving"
+        if PersistenceService.FAIL[0]:
+            return 2
+        SAVE_SLOT[0] = save_game_data.slot_id
+        return 0
+
+
+SaveGameData = collections.namedtuple("SaveGameData", ("slot_id", "slot_name", "force_override", "auto_save_slot_id"))
+_mod("services.persistence_service", PersistenceService=PersistenceService, SaveGameData=SaveGameData)
 
 # ---------------------------------------------------------------- player actions
 def pie_menu(actor_info, target_info, source=InteractionSource.PIE_MENU):
@@ -430,3 +456,13 @@ def run_timers():
 
 def load_zone():
     return Zone().on_loading_screen_animation_finished()
+
+
+def save_game(slot, auto_save_slot=None):
+    """The player saves (slot = the slot written; 0 = the temporary save made for travel)."""
+    gen = PersistenceService().save_game_gen(None, SaveGameData(slot, "My game", True, auto_save_slot))
+    try:
+        while True:
+            next(gen)
+    except StopIteration as done:
+        return done.value

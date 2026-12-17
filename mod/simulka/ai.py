@@ -476,6 +476,93 @@ def carry_over_memory(old_save_id, new_save_id, household_id=None):
         return moved
 
 
+def _has_memory(folder):
+    return os.path.isdir(folder) and any(not n.endswith(".tmp") for n in os.listdir(folder))
+
+
+def _copy_memory(src, dst):
+    if not os.path.isdir(dst):
+        os.makedirs(dst)
+    for name in os.listdir(src):
+        s = os.path.join(src, name)
+        if os.path.isfile(s) and not name.endswith(".tmp"):
+            shutil.copy2(s, os.path.join(dst, name))
+
+
+def _set_aside(folder):
+    """Keep the one most recent copy of memory that a save replaced, just in case."""
+    if not _has_memory(folder):
+        return
+    spare = folder + "_replaced"
+    if os.path.isdir(spare):
+        shutil.rmtree(spare)
+    os.rename(folder, spare)
+
+
+def follow_save(old_save_id, new_save_ids):
+    """The game was just saved into these slots, so each now holds this game: give it this
+    game's notes and conversations. A slot saved over another game loses that game's memory
+    with it (one spare copy is kept as save_<slot>_replaced)."""
+    with _lock:
+        src = _save_dir(old_save_id)
+        has = _has_memory(src)
+        done = []
+        for new_id in new_save_ids:
+            if str(new_id) == str(old_save_id):
+                continue
+            dst = _save_dir(new_id)
+            _set_aside(dst)
+            if has:
+                _copy_memory(src, dst)
+                done.append(str(new_id))
+        if done:
+            core.log_error("memory of save %s went with the game to save %s" % (old_save_id, ", ".join(done)))
+            if str(old_save_id).startswith(UNSAVED_PREFIX):
+                os.rename(src, "%s_moved_to_%s" % (src, _safe(done[0])))
+        return bool(done)
+
+
+def _sims_in(folder):
+    """The Sim ids a save's memory is about: from notes.json and the pair_<a>_<b>.json names."""
+    ids = set(_read_json(os.path.join(folder, "notes.json"), {}).get("sims", {}))
+    for name in os.listdir(folder):
+        m = re.match(r"pair_(.+)_(.+)\.json$", name)
+        if m:
+            ids.update(m.groups())
+    return ids
+
+
+def adopt_lost_memory(save_id, sim_ids):
+    """A saved game whose slot has no memory at all gets it from the most recent other save of
+    the same game: one whose notes or conversations are about these same Sims (Sim ids differ
+    between games). Brings back memory that versions up to 0.13.0 left under an older slot
+    after "Save As" when the notes weren't opened again before leaving the game."""
+    with _lock:
+        dst = _save_dir(save_id)
+        if _has_memory(dst):
+            return False
+        root = os.path.join(core.data_dir(), "memory")
+        ids = set(str(i) for i in sim_ids)
+        if not ids or not os.path.isdir(root):
+            return False
+        best, best_time = None, -1.0
+        for name in os.listdir(root):
+            folder = os.path.join(root, name)
+            if (folder == dst or not name.startswith("save_") or "_moved_to_" in name
+                    or name.endswith("_replaced") or not _has_memory(folder)):
+                continue
+            if not (_sims_in(folder) & ids):
+                continue
+            newest = max(os.path.getmtime(os.path.join(folder, n)) for n in os.listdir(folder))
+            if newest > best_time:
+                best, best_time = folder, newest
+        if best is None:
+            return False
+        _copy_memory(best, dst)
+        core.log_error("save %s had no memory; brought it from %s" % (save_id, os.path.basename(best)))
+        return True
+
+
 def _notes_path(save_id):
     return os.path.join(_save_dir(save_id), "notes.json")
 

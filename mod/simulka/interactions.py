@@ -157,6 +157,10 @@ def _install_zone_hook():
             except Exception as e:
                 core.log_error("menu install failed: %r" % (e,))
             try:
+                game.install_save_hook()
+            except Exception as e:
+                core.log_error("save hook failed: %r" % (e,))
+            try:
                 from simulka import flows
                 flows.announce_version()
             except Exception as e:
