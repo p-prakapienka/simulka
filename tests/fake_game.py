@@ -1,0 +1,431 @@
+"""Stand-ins for the Sims 4 modules Simulka uses, modelled on the game's
+decompiled source (ui/ui_dialog.py, ui/ui_dialog_generic.py,
+objects/script_object.py, sims/sim.py, sims4/utils.py).
+
+Importing this module installs them into sys.modules. Tests then "play":
+open a Sim's menu, pick options, type into text boxes, press buttons.
+"""
+import enum
+import functools
+import sys
+import types
+
+COMMANDS = {}
+SHOWN = []      # every dialog/notification shown, in order
+OUTPUT = []     # cheat console lines
+ALARMS = []
+
+
+def _mod(name, **attrs):
+    m = types.ModuleType(name)
+    m.__dict__.update(attrs)
+    sys.modules[name] = m
+    parent, _, child = name.rpartition(".")
+    if parent and parent in sys.modules:
+        setattr(sys.modules[parent], child, m)
+    return m
+
+
+# ---------------------------------------------------------------- sims4
+class flexmethod:  # copied semantics of sims4.utils.flexmethod
+    __slots__ = ("__wrapped_method__",)
+
+    def __init__(self, method):
+        self.__wrapped_method__ = method
+
+    def __get__(self, instance, owner):
+        return functools.partial(self.__wrapped_method__, owner, instance)
+
+
+class classproperty:
+    __slots__ = ("fget",)
+
+    def __init__(self, fget):
+        self.fget = fget
+
+    def __get__(self, instance, owner):
+        return self.fget(owner)
+
+
+class CommandType(enum.Enum):
+    Live = 1
+
+
+def Command(name, command_type=None):
+    def deco(fn):
+        COMMANDS[name] = fn
+        return fn
+    return deco
+
+
+class RawText(str):
+    pass
+
+
+_mod("sims4")
+_mod("sims4.commands", Command=Command, CommandType=CommandType, CheatOutput=lambda conn: OUTPUT.append)
+_mod("sims4.utils", flexmethod=flexmethod, classproperty=classproperty)
+_mod("sims4.localization", LocalizationHelperTuning=types.SimpleNamespace(get_raw_text=RawText))
+
+
+# ---------------------------------------------------------------- ui
+class ButtonType:
+    DIALOG_RESPONSE_CLOSED = -1
+    DIALOG_RESPONSE_OK = 10001
+    DIALOG_RESPONSE_CANCEL = 10002
+
+
+class UiDialogOption(enum.IntFlag):
+    DISABLE_CLOSE_BUTTON = 1
+
+
+class UiDialogResponse:
+    class UiDialogUiRequest(enum.Enum):
+        NO_REQUEST = 0
+
+    def __init__(self, sort_order=0, dialog_response_id=10000, text=None, ui_request=None, **kwargs):
+        self.sort_order, self.dialog_response_id, self.text = sort_order, dialog_response_id, text
+
+
+class _Factory:
+    def __init__(self, cls):
+        self.cls = cls
+
+    def default(self, owner, **kwargs):
+        return self.cls(owner, **kwargs)
+
+
+class UiDialog:
+    def __init__(self, owner, resolver=None, target_sim_id=None, **kwargs):
+        self.owner = owner
+        self.response = None
+        self._listeners = []
+        self._additional_responses = ()
+        self.icon = None
+        for k, v in kwargs.items():
+            setattr(self, k, v)
+
+    @classmethod
+    def TunableFactory(cls):
+        return _Factory(cls)
+
+    @property
+    def accepted(self):
+        return self.response is not None and self.response != ButtonType.DIALOG_RESPONSE_CLOSED
+
+    def set_responses(self, responses):
+        self._additional_responses = tuple(responses)
+
+    def add_listener(self, cb):
+        self._listeners.append(cb)
+
+    def show_dialog(self, icon_override=None, **kwargs):
+        self.icon = icon_override
+        self.build_msg()
+        SHOWN.append(self)
+
+    def build_msg(self, additional_tokens=(), **kwargs):
+        return types.SimpleNamespace(text_input=_RepeatedField())
+
+    def respond(self, response):
+        self.response = response
+        for cb in list(self._listeners):
+            cb(self)
+        return True
+
+    # helpers for tests
+    def title_text(self):
+        return self.title() if callable(getattr(self, "title", None)) else ""
+
+    def body_text(self):
+        return self.text() if callable(getattr(self, "text", None)) else ""
+
+    def button_labels(self):
+        return [r.text() for r in self._additional_responses]
+
+    def press(self, label):
+        for r in self._additional_responses:
+            if r.text() == label:
+                return self.respond(r.dialog_response_id)
+        raise AssertionError("no button %r in %r" % (label, self.button_labels()))
+
+
+class UiDialogOk(UiDialog):
+    @property
+    def accepted(self):
+        return self.response == ButtonType.DIALOG_RESPONSE_OK
+
+    def ok(self):
+        return self.respond(ButtonType.DIALOG_RESPONSE_OK)
+
+
+class UiDialogOkCancel(UiDialogOk):
+    def cancel(self):
+        return self.respond(ButtonType.DIALOG_RESPONSE_CANCEL)
+
+
+class _RepeatedField(list):
+    def add(self):
+        item = types.SimpleNamespace()
+        self.append(item)
+        return item
+
+
+class UiDialogTextInput(UiDialog):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.text_inputs = ()
+        self.text_input_responses = {}
+        self.last_msg = None
+
+    def on_text_input(self, text_input_name="", text_input=""):
+        return False
+
+    def _build_localized_string_msg(self, factory, *tokens):
+        return factory()
+
+    def show_dialog(self, icon_override=None, **kwargs):
+        self.icon = icon_override
+        self.last_msg = self.build_msg()
+        SHOWN.append(self)
+
+    def type_and_ok(self, text):
+        for field in self.last_msg.text_input:
+            self.on_text_input(field.text_input_name, text)
+        return self.ok()
+
+
+class UiDialogTextInputOkCancel(UiDialogOkCancel, UiDialogTextInput):
+    pass
+
+
+class UiDialogNotification(UiDialog):
+    # same values as the game's ui/ui_dialog_notification.py
+    class UiDialogNotificationLevel(enum.IntEnum):
+        PLAYER = 0
+        SIM = 1
+
+    class UiDialogNotificationVisualType(enum.IntEnum):
+        INFORMATION = 0
+        SPEECH = 1
+        SPECIAL_MOMENT = 2
+
+    visual_type = UiDialogNotificationVisualType.INFORMATION
+    information_level = UiDialogNotificationLevel.SIM
+
+
+_mod("ui")
+_mod("ui.ui_dialog", UiDialog=UiDialog, UiDialogOk=UiDialogOk, UiDialogOkCancel=UiDialogOkCancel,
+     UiDialogResponse=UiDialogResponse, UiDialogOption=UiDialogOption, ButtonType=ButtonType)
+_mod("ui.ui_dialog_generic", UiDialogTextInputOkCancel=UiDialogTextInputOkCancel)
+_mod("ui.ui_dialog_notification", UiDialogNotification=UiDialogNotification)
+_mod("distributor")
+_mod("distributor.shared_messages", IconInfoData=lambda obj_instance=None: ("icon", obj_instance))
+
+
+# ---------------------------------------------------------------- timers
+class _Alarm:
+    def __init__(self, cb):
+        self.cb, self.active = cb, True
+
+
+def _add_alarm(owner, span, cb, repeating=False):
+    a = _Alarm(cb)
+    ALARMS.append(a)
+    return a
+
+
+def _cancel_alarm(a):
+    a.active = False
+
+
+_mod("alarms", add_alarm_real_time=_add_alarm, add_alarm=_add_alarm, cancel_alarm=_cancel_alarm)
+_mod("clock", interval_in_real_seconds=lambda s: s, interval_in_sim_minutes=lambda m: m)
+
+
+# ---------------------------------------------------------------- interactions
+class TestResult:
+    def __init__(self, result, reason=""):
+        self.result, self.reason = result, reason
+
+    def __bool__(self):
+        return self.result
+
+
+TestResult.TRUE = TestResult(True)
+
+
+class InteractionSource(enum.Enum):
+    PIE_MENU = 0
+    AUTONOMY = 1
+    SCRIPT = 2
+
+
+class InteractionContext:
+    SOURCE_PIE_MENU = InteractionSource.PIE_MENU
+    SOURCE_AUTONOMY = InteractionSource.AUTONOMY
+    SOURCE_SCRIPT = InteractionSource.SCRIPT
+
+    def __init__(self, sim, source):
+        self.sim, self.source = sim, source
+
+
+class SuperInteraction:
+    INSTANCE_SUBCLASSES_ONLY = True
+
+    def __init__(self, sim, target):
+        self.sim, self.target = sim, target
+
+
+_mod("event_testing")
+_mod("event_testing.results", TestResult=TestResult)
+_mod("interactions")
+_mod("interactions.base")
+_mod("interactions.base.super_interaction", SuperInteraction=SuperInteraction)
+_mod("interactions.context", InteractionContext=InteractionContext)
+
+
+class VanillaSocial:
+    pass
+
+
+class ScriptObject:
+    _super_affordances = (VanillaSocial,)
+
+    @flexmethod
+    def super_affordances(cls, inst, context=None):  # like objects/script_object.py
+        inst_or_cls = inst if inst is not None else cls
+        for sa in inst_or_cls._super_affordances:
+            yield sa
+
+
+class ClientObjectMixin:
+    pass
+
+
+class GameObject(ClientObjectMixin, ScriptObject):
+    is_sim = False
+
+
+class Sim(GameObject):  # like sims/sim.py
+    is_sim = True
+
+    def __init__(self, sim_info):
+        self.sim_info = sim_info
+
+    @flexmethod
+    def super_affordances(cls, inst, context=None):
+        inst_or_cls = inst if inst is not None else cls
+        for affordance in super(GameObject, inst_or_cls).super_affordances(context):
+            yield affordance
+
+
+class Zone:
+    def on_loading_screen_animation_finished(self):
+        return "zone ready"
+
+
+_mod("objects")
+_mod("objects.game_object", GameObject=GameObject)
+_mod("zone", Zone=Zone)
+
+
+# ---------------------------------------------------------------- Sims
+def trait(name):
+    return type(name, (), {"trait_type": "TraitType.PERSONALITY"})
+
+
+Mood_Playful = type("Mood_Playful", (), {})
+career_Adult_Painter = type("career_Adult_Painter", (), {"user_level": 4})
+
+
+class FakeSimInfo:
+    def __init__(self, sid, first, last, traits, household_id=10, human=True):
+        self.sim_id, self.first_name, self.last_name = sid, first, last
+        self.household_id = household_id
+        self.is_human = human
+        self.age = types.SimpleNamespace(name="YOUNGADULT")
+        self.gender = types.SimpleNamespace(name="FEMALE")
+        self.species = types.SimpleNamespace(name="HUMAN" if human else "DOG")
+        self.trait_tracker = types.SimpleNamespace(personality_traits=[trait(t) for t in traits])
+        self.career_tracker = types.SimpleNamespace(careers={1: career_Adult_Painter()})
+        self.primary_aspiration = type("Aspiration_PaintingProdigy", (), {})
+        self.household = types.SimpleNamespace(name=last)
+        self.Buffs = []
+        self.sim = Sim(self)
+
+    def get_sim_instance(self):
+        return self.sim
+
+    def get_mood(self):
+        return Mood_Playful
+
+
+ALEX = FakeSimInfo(1, "Alex", "Rivera", ["trait_Goofball"])
+MIA = FakeSimInfo(2, "Mia", "Chen", ["trait_Snob", "trait_HotHeaded"], household_id=20)
+BELLA = FakeSimInfo(3, "Bella", "Goth", ["trait_Romantic"], household_id=30)
+DOG = FakeSimInfo(4, "Rex", "Rivera", [], human=False)
+
+
+class FakeRelService:
+    def get_relationship_score(self, a, b, track):
+        return 42.7
+
+    def get_all_bits(self, a, target_sim_id=None):
+        return [type("RelationshipBit_GoodFriends", (), {}), type("hidden_Thing", (), {})]
+
+
+_mod("relationships")
+_mod("relationships.global_relationship_tuning",
+     RelationshipGlobalTuning=types.SimpleNamespace(REL_INSPECTOR_TRACK="friendship"))
+
+_now = types.SimpleNamespace(hour=lambda: 18, minute=lambda: 5, day=lambda: 2)
+_mod("services",
+     active_sim_info=lambda: ALEX,
+     active_household_id=lambda: 10,
+     sim_info_manager=lambda: types.SimpleNamespace(
+         get_all=lambda: [ALEX, MIA, BELLA, DOG],
+         instanced_sims_gen=lambda: iter([ALEX.sim, MIA.sim, DOG.sim])),
+     relationship_service=lambda: FakeRelService(),
+     time_service=lambda: types.SimpleNamespace(sim_now=_now),
+     current_zone_id=lambda: 5,
+     get_persistence_service=lambda: types.SimpleNamespace(
+         get_zone_proto_buff=lambda z: types.SimpleNamespace(name="Painter's Loft"),
+         get_save_slot_proto_buff=lambda: types.SimpleNamespace(slot_id=7)),
+     current_region=lambda: type("Region_WillowCreek", (), {}),
+     season_service=lambda: None)
+
+
+# ---------------------------------------------------------------- player actions
+def pie_menu(actor_info, target_info, source=InteractionSource.PIE_MENU):
+    """What the game does when the player clicks target: collect affordances and test them."""
+    target = target_info.sim
+    context = InteractionContext(actor_info.sim, source)
+    shown = []
+    for aff in target.super_affordances(context):
+        test = getattr(aff, "_test", None)
+        if test is None or test(target, context):
+            shown.append(aff)
+    return shown
+
+
+def menu_labels(actor_info, target_info, **kw):
+    return [a.get_name() for a in pie_menu(actor_info, target_info, **kw) if hasattr(a, "get_name")]
+
+
+def click(actor_info, target_info, label):
+    for aff in pie_menu(actor_info, target_info):
+        if hasattr(aff, "get_name") and aff.get_name() == label:
+            inst = aff(actor_info.sim, target_info.sim)
+            return inst._run_interaction_gen(timeline=None)
+    raise AssertionError("no menu option %r in %r" % (label, menu_labels(actor_info, target_info)))
+
+
+def run_timers():
+    for a in list(ALARMS):
+        if a.active:
+            a.cb(a)
+
+
+def load_zone():
+    return Zone().on_loading_screen_animation_finished()

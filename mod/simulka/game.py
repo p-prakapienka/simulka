@@ -1,0 +1,461 @@
+# Simulka: everything that talks to The Sims 4's own Python API.
+# Game modules are imported inside functions (importing them while the mod
+# loads can crash the game). Every lookup is wrapped, so a game patch that
+# renames something only loses that one piece of context.
+# Python 3.7 compatible (The Sims 4's Python).
+import re
+import time
+
+from simulka import core, worker
+
+WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
+_PREFIXES = ("trait_", "Trait_", "Mood_", "mood_", "Buff_", "buff_", "career_Adult_",
+             "career_Teen_", "career_", "Career_", "Aspiration_", "aspiration_",
+             "RelationshipBit_", "relationshipBit_", "romantic-", "friendship-", "Region_",
+             "region_")
+
+
+def clean_name(raw):
+    """trait_HotHeaded -> Hot Headed, Mood_Happy -> Happy."""
+    name = str(raw)
+    for p in _PREFIXES:
+        if name.startswith(p):
+            name = name[len(p):]
+            break
+    name = name.replace("_", " ").replace("-", " ")
+    name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name)
+    return re.sub(r"\s+", " ", name).strip()
+
+
+def _try(fn, default=None):
+    try:
+        value = fn()
+        return default if value is None else value
+    except Exception:
+        return default
+
+
+# --------------------------------------------------------------------------
+# Sims
+# --------------------------------------------------------------------------
+
+def full_name(sim_info):
+    return ("%s %s" % (sim_info.first_name, sim_info.last_name)).strip()
+
+
+def active_sim_info():
+    import services
+    return services.active_sim_info()
+
+
+def sim_instance(sim_info):
+    return _try(lambda: sim_info.get_sim_instance())
+
+
+def is_human(sim_info):
+    return bool(_try(lambda: sim_info.is_human, True))
+
+
+def candidate_sims(exclude_id=None):
+    """Every Sim in the save, flagged nearby when they're on the current lot."""
+    import services
+    out = []
+    seen = set()
+    manager = services.sim_info_manager()
+    nearby_ids = set(_try(lambda: [s.sim_info.sim_id for s in manager.instanced_sims_gen()], []))
+    active_household = _try(lambda: services.active_household_id())
+    for si in _try(lambda: list(manager.get_all()), []):
+        sid = _try(lambda: si.sim_id)
+        if sid is None or sid in seen or sid == exclude_id:
+            continue
+        seen.add(sid)
+        out.append({
+            "first": _try(lambda: si.first_name, ""),
+            "last": _try(lambda: si.last_name, ""),
+            "nearby": sid in nearby_ids,
+            "home": _try(lambda: si.household_id == active_household, False),
+            "sim_info": si,
+        })
+    return out
+
+
+def _traits(sim_info):
+    traits = _try(lambda: list(sim_info.trait_tracker.personality_traits), [])
+    if not traits:
+        traits = [t for t in _try(lambda: list(sim_info.get_traits()), [])
+                  if "PERSONALITY" in str(_try(lambda: t.trait_type, ""))]
+    return [clean_name(t.__name__) for t in traits][:8]
+
+
+def _mood(sim_info):
+    sim = sim_instance(sim_info)
+    for owner in (sim, sim_info):
+        mood = _try(lambda: owner.get_mood()) if owner is not None else None
+        if mood is not None:
+            return clean_name(mood.__name__)
+    return ""
+
+
+def _buffs(sim_info):
+    names = []
+    for buff in _try(lambda: list(sim_info.Buffs), []):
+        if not _try(lambda: buff.visible, True):
+            continue
+        n = _try(lambda: buff.buff_type.__name__) or _try(lambda: type(buff).__name__)
+        if n:
+            names.append(clean_name(n))
+    return names[:6]
+
+
+def _career(sim_info):
+    careers = _try(lambda: list(sim_info.career_tracker.careers.values()), [])
+    out = []
+    for c in careers:
+        level = _try(lambda: c.user_level) or _try(lambda: c.level)
+        out.append("%s%s" % (clean_name(type(c).__name__), " level %s" % level if level else ""))
+    return ", ".join(out)
+
+
+def _aspiration(sim_info):
+    a = _try(lambda: sim_info.primary_aspiration)
+    return clean_name(a.__name__) if a is not None else ""
+
+
+def _occult(sim_info):
+    o = _try(lambda: sim_info.occult_types)
+    name = _try(lambda: o.name, "") if o is not None else ""
+    return "" if name in ("", "HUMAN", "None") else clean_name(name.title())
+
+
+def describe(sim_info):
+    return {
+        "id": str(sim_info.sim_id),
+        "name": full_name(sim_info),
+        "age": clean_name(_try(lambda: sim_info.age.name, "")).lower().replace("youngadult", "young adult"),
+        "gender": _try(lambda: sim_info.gender.name, "").lower(),
+        "species": _try(lambda: sim_info.species.name, "").lower().replace("human", ""),
+        "traits": _traits(sim_info),
+        "aspiration": _aspiration(sim_info),
+        "mood": _mood(sim_info),
+        "buffs": _buffs(sim_info),
+        "career": _career(sim_info),
+        "occult": _occult(sim_info),
+        "household": _try(lambda: sim_info.household.name, ""),
+    }
+
+
+def relationship(a_info, b_info):
+    import services
+    rel = {}
+    service = _try(lambda: services.relationship_service())
+    if service is None:
+        return rel
+    try:
+        from relationships.global_relationship_tuning import RelationshipGlobalTuning
+        track = RelationshipGlobalTuning.REL_INSPECTOR_TRACK
+        score = service.get_relationship_score(a_info.sim_id, b_info.sim_id, track)
+        if score is not None:
+            rel["friendship"] = int(score)
+    except Exception:
+        pass
+    bits = _try(lambda: list(service.get_all_bits(a_info.sim_id, target_sim_id=b_info.sim_id)), [])
+    names = []
+    for bit in bits:
+        n = clean_name(_try(lambda: bit.__name__, ""))
+        if n and not n.lower().startswith(("hidden", "has met")):
+            names.append(n)
+    if names:
+        rel["bits"] = names[:8]
+    return rel
+
+
+def setting():
+    import services
+    ctx = {}
+    now = _try(lambda: services.time_service().sim_now)
+    if now is not None:
+        ctx["time"] = _try(lambda: "%02d:%02d" % (now.hour(), now.minute()), "")
+        day = _try(lambda: int(now.day()))
+        if day is not None and 0 <= day < 7:
+            ctx["weekday"] = WEEKDAYS[day]
+    zone_id = _try(lambda: services.current_zone_id())
+    lot = _try(lambda: services.get_persistence_service().get_zone_proto_buff(zone_id).name, "")
+    if lot:
+        ctx["location"] = lot
+    region = _try(lambda: services.current_region())
+    if region is not None:
+        ctx["world"] = clean_name(_try(lambda: region.__name__, ""))
+    season = _try(lambda: services.season_service().season)
+    if season is not None:
+        ctx["season"] = clean_name(_try(lambda: season.name, "")).lower()
+    return ctx
+
+
+def save_id():
+    import services
+    slot = _try(lambda: services.get_persistence_service().get_save_slot_proto_buff().slot_id)
+    if slot:
+        return str(slot)
+    return "household_%s" % _try(lambda: services.active_household_id(), "0")
+
+
+def chat_request(actor_info, target_info, style="talk", message="", nearby=True):
+    ctx = setting()
+    ctx["relationship"] = relationship(actor_info, target_info)
+    ctx["nearby"] = nearby
+    return {"style": style, "message": message, "save_id": save_id(),
+            "actor": describe(actor_info), "target": describe(target_info), "context": ctx}
+
+
+# --------------------------------------------------------------------------
+# UI: notifications and dialogs
+# --------------------------------------------------------------------------
+
+def raw(text):
+    from sims4.localization import LocalizationHelperTuning
+    return LocalizationHelperTuning.get_raw_text(str(text))
+
+
+def _factory(text):
+    return lambda *_, **__: raw(text)
+
+
+def _icon(sim_info):
+    if sim_info is None:
+        return None
+    try:
+        from distributor.shared_messages import IconInfoData
+        return IconInfoData(obj_instance=sim_instance(sim_info) or sim_info)
+    except Exception:
+        return None
+
+
+def _show(dialog, sim_info=None, **kwargs):
+    icon = _icon(sim_info)
+    if icon is not None:
+        try:
+            dialog.show_dialog(icon_override=icon, **kwargs)
+            return
+        except Exception as e:
+            core.log_error("dialog with icon failed, retrying without: %r" % (e,))
+    dialog.show_dialog(**kwargs)
+
+
+def notify(title, text, sim_info=None, speech=False):
+    """A message on the notification wall (top right). speech=True shows it as the Sim
+    speaking, with their portrait - the way the game shows Sims' text messages."""
+    try:
+        from ui.ui_dialog_notification import UiDialogNotification
+        extra = {}
+        if speech:
+            try:
+                extra["visual_type"] = UiDialogNotification.UiDialogNotificationVisualType.SPEECH
+                extra["information_level"] = UiDialogNotification.UiDialogNotificationLevel.SIM
+            except AttributeError:
+                extra = {}
+        try:
+            dialog = UiDialogNotification.TunableFactory().default(
+                sim_info or active_sim_info(), text=_factory(text), title=_factory(title), **extra)
+        except TypeError:
+            dialog = UiDialogNotification.TunableFactory().default(
+                sim_info or active_sim_info(), text=_factory(text), title=_factory(title))
+        _show(dialog, sim_info)
+    except Exception as e:
+        core.log_error("notify failed: %r" % (e,))
+
+
+def show_ok(title, text, sim_info=None, ok="OK"):
+    try:
+        from ui.ui_dialog import UiDialogOk
+        dialog = UiDialogOk.TunableFactory().default(
+            sim_info or active_sim_info(), text=_factory(text), title=_factory(title), text_ok=_factory(ok))
+        _show(dialog, sim_info)
+    except Exception as e:
+        core.log_error("ok dialog failed: %r" % (e,))
+        notify(title, text, sim_info)
+
+
+def show_ok_cancel(title, text, ok, cancel, on_ok, on_cancel=None, sim_info=None):
+    """Two buttons; on_ok() / on_cancel() run when the player picks one."""
+    try:
+        from ui.ui_dialog import UiDialogOkCancel
+        dialog = UiDialogOkCancel.TunableFactory().default(
+            sim_info or active_sim_info(), text=_factory(text), title=_factory(title),
+            text_ok=_factory(ok), text_cancel=_factory(cancel))
+
+        def listener(d):
+            try:
+                if d.accepted:
+                    on_ok()
+                elif on_cancel is not None:
+                    on_cancel()
+            except Exception as e:
+                core.log_error("ok/cancel handler failed: %r" % (e,))
+
+        dialog.add_listener(listener)
+        _show(dialog, sim_info)
+    except Exception as e:
+        core.log_error("ok/cancel dialog failed: %r" % (e,))
+        notify(title, text, sim_info)
+
+
+def show_choices(title, text, options, cancel="Cancel", sim_info=None, on_cancel=None):
+    """A list of buttons. options: [(label, callback), ...]; the last button is cancel."""
+    try:
+        from ui.ui_dialog import UiDialog, UiDialogResponse, UiDialogOption
+        dialog = UiDialog.TunableFactory().default(
+            sim_info or active_sim_info(), text=_factory(text), title=_factory(title),
+            dialog_options=UiDialogOption.DISABLE_CLOSE_BUTTON)
+        callbacks = {}
+        responses = []
+        for i, (label, callback) in enumerate(list(options) + [(cancel, on_cancel)]):
+            rid = 2000 + i  # well away from the game's own button ids
+            callbacks[rid] = callback
+            responses.append(UiDialogResponse(
+                sort_order=i, dialog_response_id=rid, text=_factory(label),
+                ui_request=UiDialogResponse.UiDialogUiRequest.NO_REQUEST))
+        dialog.set_responses(responses)
+
+        def listener(d):
+            callback = callbacks.get(d.response)
+            if callback is not None:
+                try:
+                    callback()
+                except Exception as e:
+                    core.log_error("choice handler failed: %r" % (e,))
+
+        dialog.add_listener(listener)
+        _show(dialog, sim_info)
+    except Exception as e:
+        core.log_error("choice dialog failed: %r" % (e,))
+        from simulka.texts import t
+        notify(title, t("err_menu"))
+
+
+_text_dialog_class = []
+
+
+def _text_input_dialog_class():
+    """A text box dialog that doesn't need game tuning files.
+    Same approach as the Sims 4 Community Library (CC BY 4.0, ColonolNutty)."""
+    if _text_dialog_class:
+        return _text_dialog_class[0]
+    from ui.ui_dialog_generic import UiDialogTextInputOkCancel
+
+    class SimulkaTextInputDialog(UiDialogTextInputOkCancel):
+        INPUT_NAME = "simulka_text"
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.text_input_responses = {}
+            self.simulka_initial = ""
+            self.simulka_max_length = 400
+            self.simulka_height = -1
+
+        def on_text_input(self, text_input_name="", text_input=""):
+            self.text_input_responses[text_input_name] = text_input
+            return False
+
+        def build_msg(self, text_input_overrides=None, additional_tokens=(), **kwargs):
+            msg = super().build_msg(additional_tokens=(), **kwargs)
+            field = msg.text_input.add()
+            field.text_input_name = self.INPUT_NAME
+            try:
+                field.max_length = self.simulka_max_length
+                field.min_length = 0
+                field.check_profanity = False
+                field.height = self.simulka_height
+            except Exception:
+                pass
+            if self.simulka_initial:
+                try:
+                    field.initial_value = self._build_localized_string_msg(_factory(self.simulka_initial))
+                except Exception:
+                    pass
+            return msg
+
+    _text_dialog_class.append(SimulkaTextInputDialog)
+    return SimulkaTextInputDialog
+
+
+def ask_text(title, text, on_submit, ok="OK", cancel="Cancel", initial="", sim_info=None, max_length=400,
+             height=-1):
+    """Shows a text box. on_submit(text) runs if the player typed something and clicked OK.
+    height: extra pixels on top of one line (the game's own text box setting); -1 = one line."""
+    try:
+        cls = _text_input_dialog_class()
+        dialog = cls.TunableFactory().default(
+            sim_info or active_sim_info(), text=_factory(text), title=_factory(title),
+            text_ok=_factory(ok), text_cancel=_factory(cancel))
+        dialog.simulka_initial = initial
+        dialog.simulka_max_length = max_length
+        dialog.simulka_height = height
+
+        def listener(d):
+            try:
+                value = str(d.text_input_responses.get(cls.INPUT_NAME) or "").strip()
+                if d.accepted and value:
+                    on_submit(value)
+            except Exception as e:
+                core.log_error("text input handler failed: %r" % (e,))
+
+        dialog.add_listener(listener)
+        _show(dialog, sim_info)
+        return True
+    except Exception as e:
+        core.log_error("text input dialog failed: %r" % (e,))
+        from simulka.texts import t
+        notify(title, t("err_textbox"))
+        return False
+
+
+# --------------------------------------------------------------------------
+# Polling the background worker's answers
+# --------------------------------------------------------------------------
+
+class _AlarmOwner(object):
+    pass
+
+
+_owner = _AlarmOwner()
+_alarm = [None]
+_last_tick = [0.0]
+
+
+def _tick(*_):
+    _last_tick[0] = time.time()
+    try:
+        worker.poll()
+    except Exception as e:
+        core.log_error("poll failed: %r" % (e,))
+    if not worker.has_pending() and _alarm[0] is not None:
+        _cancel_alarm()
+
+
+def _cancel_alarm():
+    import alarms
+    _try(lambda: alarms.cancel_alarm(_alarm[0]))
+    _alarm[0] = None
+
+
+def ensure_polling():
+    """Start the timer that checks for answers (restarts it after travel/loading)."""
+    import alarms
+    import clock
+    if _alarm[0] is not None and time.time() - _last_tick[0] < 5:
+        return
+    if _alarm[0] is not None:
+        _cancel_alarm()
+    _last_tick[0] = time.time()
+    try:
+        _alarm[0] = alarms.add_alarm_real_time(_owner, clock.interval_in_real_seconds(0.5),
+                                               _tick, repeating=True)
+    except Exception as e:
+        core.log_error("real-time alarm unavailable (%r); using game-time alarm" % (e,))
+        _alarm[0] = alarms.add_alarm(_owner, clock.interval_in_sim_minutes(1), _tick, repeating=True)
+
+
+def run_in_background(job, on_done):
+    worker.submit(job, on_done)
+    ensure_polling()

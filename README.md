@@ -1,0 +1,56 @@
+# Simulka (developer notes)
+
+Formerly called SimChatter.
+
+Self-contained Sims 4 script mod: AI conversations using the player's own free
+keys. Gemini first, Groq when Gemini's quota runs out, local Ollama last.
+Nothing to install besides the mod. Player instructions: `docs/INSTALL_EN.md`,
+`docs/INSTALL_RU.md` (built into HTML in the download).
+
+## Layout
+
+| Path | What |
+|---|---|
+| `mod/simulka/interactions.py` | Click-menu options on Sims (built in Python, added via `super_affordances`) |
+| `mod/simulka/flows.py` | What each menu option does: text boxes, reply window, settings, onboarding |
+| `mod/simulka/texts.py` | Interface text, English and Russian |
+| `mod/simulka/commands.py` | Cheat-console backup (`chat`, `chat.settings`, `chat.status`, `chat.menu`) |
+| `mod/simulka/game.py` | Everything that touches the game API: Sim context, dialogs, timer (game imports inside functions) |
+| `mod/simulka/ai.py` | Provider chain + fallback, prompts, reply parsing, memory, summaries |
+| `mod/simulka/worker.py` | Runs AI calls on a background thread, hands results back to the game thread |
+| `mod/simulka/settings.py` | `Simulka_Settings.txt` (plain text, key = value) |
+| `mod/simulka/web.py` | Small HTTP/1.1 client for all AI requests (game `ssl` if present, else `tls.py`) |
+| `mod/simulka/tls.py` | Pure-Python TLS 1.3 client: the game's Python has no `ssl` module |
+| `mod/simulka/x509.py` | Certificate checks: host name, dates, chain to a bundled root, CA flags |
+| `mod/simulka/crypto.py` | SHA-2, HMAC/HKDF, X25519, P-256/P-384, RSA verify, AES-GCM, ChaCha20-Poly1305 |
+| `mod/simulka/cacert.pem` | certifi (Mozilla) root certificates trusted by `x509.py` |
+| `docs/` | Player guides (Markdown → HTML with pandoc) |
+| `tests/` | Fake AI server + fake game modules modelled on the decompiled game code |
+| `mod/simulka/migrate.py` | First start after the rename: copies keys and memories from an old `Mods/SimChatter` folder |
+| `mod/simulka/version.py` | Version number: raise `VERSION` for every download |
+| `tools/build_mod.py` | Builds `dist/Simulka_v<version>.zip` (player download only) |
+
+Code in `mod/` must stay Python 3.7 compatible (the game's Python); the build checks syntax.
+
+## Build and test
+
+```
+python -m unittest discover -s tests -v
+python tools/build_mod.py --py37 path/to/python3.7
+```
+
+The game only loads `.pyc` files compiled by Python 3.7; it silently skips `.py`
+files and bytecode from other versions. The build therefore needs a Python 3.7
+interpreter (Windows: `py -3.7`; Linux: build 3.7.17 from python.org source) and
+checks the bytecode version of every file it packs.
+
+## Not verified in the real game yet
+
+* The game's Python has **no `ssl` module** (seen in the game: `No module named '_ssl'`),
+  so HTTPS goes through `tls.py`. It is tested against OpenSSL servers (every cipher,
+  key exchange and key type it supports, plus wrong host, untrusted CA, non-CA signer,
+  expired certificate) and against the real Gemini and Groq endpoints from a Python 3.7
+  with `ssl`, `_hashlib` and the built-in SHA modules removed.
+* The exact game API calls in `game.py` (all wrapped so a failure only loses that piece of context).
+* The click menu: built the way github.com/monjar/sims4-ttrpg-mod documents as working in the
+  current game; dialogs follow the game's ui_dialog code and the Sims 4 Community Library.

@@ -1,0 +1,141 @@
+"""Build the player download: dist/Simulka_v<version>.zip
+
+The version comes from mod/simulka/version.py: raise it for every download.
+The folder and .ts4script names never change, so a new version simply replaces
+the old folder in Mods.
+
+    Simulka_v<version>.zip
+      Simulka/                    <- players copy this folder into Mods
+        Simulka.ts4script
+      INSTALL_EN.html
+      INSTALL_RU.html
+
+The .ts4script holds the simulka package compiled to .pyc by Python 3.7
+(the game's Python; the game ignores .py files and other .pyc versions)
+plus cacert.pem. Source code and tests are never put into the player download.
+
+    python tools/build_mod.py --py37 path/to/python3.7
+"""
+import argparse
+import ast
+import os
+import shutil
+import subprocess
+import sys
+import re
+import tempfile
+import time
+import zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PKG = os.path.join(ROOT, "mod", "simulka")
+DIST = os.path.join(ROOT, "dist")
+DOCS = os.path.join(ROOT, "docs")
+
+
+def read_version():
+    with open(os.path.join(PKG, "version.py"), encoding="utf-8") as fh:
+        m = re.search(r'^VERSION = "([0-9][0-9.]*)"$', fh.read(), re.M)
+    if not m:
+        raise SystemExit("VERSION not found in mod/simulka/version.py")
+    return m.group(1)
+
+
+VERSION = read_version()
+BUILD = time.strftime("%Y-%m-%d %H:%M")
+
+
+def check_py37_syntax():
+    for name in sorted(os.listdir(PKG)):
+        if name.endswith(".py"):
+            path = os.path.join(PKG, name)
+            with open(path, encoding="utf-8") as fh:
+                ast.parse(fh.read(), filename=path, feature_version=(3, 7))
+
+
+PY37_MAGIC = b"B\r\r\n"  # importlib.util.MAGIC_NUMBER of Python 3.7
+
+
+def build_script(out_path, py37):
+    tmp = tempfile.mkdtemp()
+    try:
+        src = os.path.join(tmp, "simulka")
+        shutil.copytree(PKG, src, ignore=shutil.ignore_patterns("__pycache__"))
+        vfile = os.path.join(src, "version.py")
+        with open(vfile, encoding="utf-8") as fh:
+            text = fh.read()
+        with open(vfile, "w", encoding="utf-8") as fh:
+            fh.write(text.replace('BUILD = "dev"', 'BUILD = "%s"' % BUILD))
+        subprocess.check_call([py37, "-m", "compileall", "-b", "-q", src])
+        with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            # no zf.comment: Python 3.7's zip importer (the game's) refuses zips with a comment
+            for name in sorted(os.listdir(src)):
+                full = os.path.join(src, name)
+                if name.endswith(".pyc"):
+                    with open(full, "rb") as fh:
+                        if fh.read(4) != PY37_MAGIC:
+                            raise SystemExit("%s is not Python 3.7 bytecode: the game would skip it" % name)
+                elif name != "cacert.pem":
+                    continue
+                zf.write(full, "simulka/" + name)
+    finally:
+        shutil.rmtree(tmp)
+
+
+def check_game_can_load(script, py37):
+    """Load the package from the .ts4script with Python 3.7's own zip importer, like the game."""
+    code = ("import sys, zipimport; z = zipimport.zipimporter(sys.argv[1]); "
+            "assert z.find_module('simulka') is not None; "
+            "print('ok')")
+    try:
+        out = subprocess.check_output([py37, "-I", "-c", code, script], stderr=subprocess.STDOUT)
+    except subprocess.CalledProcessError as e:
+        raise SystemExit("Python 3.7 can't import the .ts4script: %s" % e.output.decode(errors="replace"))
+    if out.strip() != b"ok":
+        raise SystemExit("unexpected check output: %r" % out)
+
+
+def build_guides(out_dir):
+    pandoc = shutil.which("pandoc")
+    if not pandoc:
+        raise SystemExit("pandoc is needed to build the HTML guides")
+    for lang in ("EN", "RU"):
+        with open(os.path.join(DOCS, "INSTALL_%s.md" % lang), encoding="utf-8") as fh:
+            text = fh.read().replace("{{VERSION}}", VERSION)
+        src = os.path.join(out_dir, "INSTALL_%s.md" % lang)
+        with open(src, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        dst = os.path.join(out_dir, "INSTALL_%s.html" % lang)
+        subprocess.check_call([pandoc, src, "-s", "--embed-resources",
+                               "--css", os.path.join(DOCS, "guide.css"), "-o", dst])
+        os.remove(src)
+
+
+def build(py37):
+    check_py37_syntax()
+    shutil.rmtree(DIST, ignore_errors=True)
+    stage = os.path.join(DIST, "stage")
+    mod_out = os.path.join(stage, "Simulka")
+    os.makedirs(mod_out)
+    script = os.path.join(mod_out, "Simulka.ts4script")
+    build_script(script, py37)
+    check_game_can_load(script, py37)
+    # No settings file in the download: the mod creates it on first start, and an update
+    # copied over the old folder then keeps the player's keys.
+    build_guides(stage)
+    archive = os.path.join(DIST, "Simulka_v%s.zip" % VERSION)
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+        for folder, _, files in os.walk(stage):
+            for f in sorted(files):
+                full = os.path.join(folder, f)
+                zf.write(full, os.path.relpath(full, stage))
+    shutil.rmtree(stage)
+    print("built", archive, "- version", VERSION, BUILD)
+    return archive
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--py37", required=True,
+                    help="path to a Python 3.7 interpreter (the game only loads 3.7 .pyc files)")
+    build(ap.parse_args().py37)

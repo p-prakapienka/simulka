@@ -1,0 +1,260 @@
+# -*- coding: utf-8 -*-
+# Simulka: what happens after the player clicks a menu option.
+# Python 3.7 compatible (The Sims 4's Python).
+import os
+
+from simulka import ai, core, game, settings, version
+from simulka.texts import t
+
+GEMINI_URL = "aistudio.google.com/apikey"
+GROQ_URL = "console.groq.com/keys"
+STYLES = ["joke", "flirt", "compliment", "deep", "gossip", "comfort", "argue", "ask"]
+
+
+def has_ai():
+    """A Gemini or Groq key is set. (Ollama only ever backs them up.)"""
+    s = settings.load()
+    return settings.key_looks_set(s.get("gemini_key")) or settings.key_looks_set(s.get("groq_key"))
+
+
+def _names(actor_info, target_info):
+    return {"actor": actor_info.first_name, "target": target_info.first_name}
+
+
+# ----------------------------------------------------------------- talking
+
+def start_talk(actor_info, target_info, nearby=True):
+    if not has_ai():
+        return need_key(actor_info)
+    n = _names(actor_info, target_info)
+    game.ask_text(t("talk_title", **n), t("talk_prompt", **n),
+                  lambda text: send(actor_info, target_info, "talk", text, nearby),
+                  ok=t("send"), cancel=t("cancel"), sim_info=target_info, height=TALK_BOX_HEIGHT)
+
+
+def start_quick(actor_info, target_info, nearby=True):
+    if not has_ai():
+        return need_key(actor_info)
+    n = _names(actor_info, target_info)
+    options = [(t("style_" + style),
+                (lambda s=style: send(actor_info, target_info, s, "", nearby))) for style in STYLES]
+    game.show_choices(t("quick_title"), t("quick_text", **n), options, cancel=t("cancel"),
+                      sim_info=target_info)
+
+
+def send(actor_info, target_info, style, message, nearby=True, on_done=None):
+    """Ask the AI in the background; shows the reply window when it's ready."""
+    request = game.chat_request(actor_info, target_info, style=style, message=message, nearby=nearby)
+    game.run_in_background(lambda: ai.chat(request),
+                           on_done or (lambda resp: show_reply(actor_info, target_info, resp, nearby)))
+
+
+TALK_BOX_HEIGHT = 120   # pixels added to one line: a box for a few lines of text
+NOTE_BOX_HEIGHT = 60
+
+
+def gesture_line(target_info, resp):
+    action = resp.get("action", "none")
+    if not action or action == "none":
+        return ""
+    return t("wants", name=target_info.first_name, action=t("action_" + action))
+
+
+def format_reply(actor_info, target_info, resp):
+    lines = []
+    if resp.get("actor_line"):
+        lines.append("%s: %s" % (actor_info.first_name, resp["actor_line"]))
+    lines.append("%s: %s" % (target_info.first_name, resp.get("reply", "...")))
+    gesture = gesture_line(target_info, resp)
+    if gesture:
+        lines.append(gesture)
+    return "\n\n".join(lines)
+
+
+def post_to_wall(actor_info, target_info, resp):
+    """Both lines also go to the notification wall (top right), each with the speaker's portrait."""
+    if resp.get("actor_line"):
+        game.notify(game.full_name(actor_info), resp["actor_line"], sim_info=actor_info, speech=True)
+    text = resp.get("reply", "...")
+    gesture = gesture_line(target_info, resp)
+    if gesture:
+        text += "\n" + gesture
+    game.notify(game.full_name(target_info), text, sim_info=target_info, speech=True)
+
+
+def show_reply(actor_info, target_info, resp, nearby=True):
+    if not resp.get("ok"):
+        game.show_ok(t("error_title"), t("no_answer", target=target_info.first_name,
+                                         error=resp.get("error", "?")), ok=t("ok"))
+        return
+    post_to_wall(actor_info, target_info, resp)
+    mood = resp.get("mood", "fine")
+    title = t("reply_title", name=game.full_name(target_info), mood=t("mood_" + mood))
+    game.show_ok_cancel(title, format_reply(actor_info, target_info, resp), t("reply"), t("close"),
+                        on_ok=lambda: start_talk(actor_info, target_info, nearby),
+                        sim_info=target_info)
+
+
+# ----------------------------------------------------------------- memory
+
+MAX_NOTES_SHOWN = 6
+
+
+def _notes_text(notes, n):
+    def listing(items):
+        shown = items[-MAX_NOTES_SHOWN:]
+        more = len(items) - len(shown)
+        return "\n".join(["- " + x for x in shown] + (["..."] if more > 0 else []))
+    parts = []
+    if notes["sim"]:
+        parts.append(t("notes_about", **n) + "\n" + listing(notes["sim"]))
+    else:
+        parts.append(t("no_notes", **n))
+    if notes["world"]:
+        parts.append(t("world_notes") + "\n" + listing(notes["world"]))
+    return "\n\n".join(parts)
+
+
+def start_memory(actor_info, target_info):
+    """Memory & Notes: on another Sim (notes + your shared conversation) or on your own Sim (notes)."""
+    n = _names(actor_info, target_info)
+    sid = game.save_id()
+    a, b = str(actor_info.sim_id), str(target_info.sim_id)
+    on_self = a == b
+    all_notes = ai.get_notes(sid)
+    notes = {"sim": all_notes.get("sims", {}).get(b, []), "world": all_notes.get("world", [])}
+
+    def reopen():
+        start_memory(actor_info, target_info)
+
+    def saved(sim_key, text):
+        ai.add_note(sid, sim_key, text)
+        game.notify("Simulka", t("note_saved"))
+        reopen()
+
+    def note_sim():
+        game.ask_text(t("note_title"), t("note_prompt_sim", **n), lambda text: saved(b, text),
+                      ok=t("save"), cancel=t("cancel"), sim_info=target_info, height=NOTE_BOX_HEIGHT)
+
+    def note_world():
+        game.ask_text(t("note_title"), t("note_prompt_world"), lambda text: saved("world", text),
+                      ok=t("save"), cancel=t("cancel"), height=NOTE_BOX_HEIGHT)
+
+    def delete(sim_key, question):
+        def really():
+            ai.clear_notes(sid, sim_key)
+            game.notify("Simulka", t("notes_deleted"))
+            reopen()
+        game.show_ok_cancel("Simulka", question, t("delete_yes"), t("cancel"), on_ok=really)
+
+    def undo():
+        game.notify("Simulka", t("undone") if ai.undo_pair(sid, a, b) else t("nothing_undo"))
+
+    def forget():
+        game.show_ok_cancel("Simulka", t("forget_confirm", **n), t("forget_yes"), t("cancel"),
+                            on_ok=lambda: game.notify("Simulka", t("forgotten") if ai.reset_pair(sid, a, b)
+                                                      else t("nothing_forget")))
+
+    options = [(t("note_about", **n), note_sim), (t("note_world"), note_world)]
+    if not on_self:
+        options += [(t("undo"), undo), (t("forget"), forget)]
+    if notes["sim"]:
+        options.append((t("delete_notes", **n), lambda: delete(b, t("delete_notes_confirm", **n))))
+    if notes["world"]:
+        options.append((t("delete_world"), lambda: delete("world", t("delete_world_confirm"))))
+    intro = t("memory_text_self", **n) if on_self else t("memory_text", **n)
+    game.show_choices(t("memory_title"), intro + "\n\n" + _notes_text(notes, n), options,
+                      cancel=t("close"), sim_info=target_info)
+
+
+# ----------------------------------------------------------------- settings
+
+def start_settings(actor_info=None):
+    s = settings.load()
+    order = " > ".join(p["name"] for p in ai.providers_from_settings(s)) or "-"
+    game.show_choices(t("settings_title"), t("settings_text", order=order, language=s.get("language"), version=version.label()),
+                      [(t("set_gemini"), lambda: ask_key("gemini")),
+                       (t("set_groq"), lambda: ask_key("groq")),
+                       (t("set_language"), ask_language),
+                       (t("check"), check_connection),
+                       (t("how_key"), lambda: game.show_ok("Simulka", t("how_text"), ok=t("ok")))],
+                      cancel=t("close"))
+
+
+def need_key(actor_info=None):
+    game.show_ok_cancel(t("need_key_title"), t("need_key_text"), t("enter_key"), t("close"),
+                        on_ok=lambda: ask_key("gemini"))
+
+
+def ask_key(which):
+    name, url = ("Gemini", GEMINI_URL) if which == "gemini" else ("Groq", GROQ_URL)
+
+    def save(text):
+        key = "".join(text.split()).strip('"\'')
+        if not settings.key_looks_set(key):
+            game.show_ok(t("key_title", name=name), t("key_bad", url=url), ok=t("ok"))
+            return
+        settings.set_value(which + "_key", key)
+        ai.CHAIN.cooldown_until.clear()
+        game.notify("Simulka", t("key_saved", name=name))
+        check_connection()
+
+    game.ask_text(t("key_title", name=name), t("key_prompt", name=name, url=url), save,
+                  ok=t("save"), cancel=t("cancel"), max_length=200)
+
+
+# (value saved in the settings and used in the AI prompt, button label)
+LANGUAGES = [("English", "English"), ("Russian", "Русский (Russian)")]
+
+
+def set_language(value):
+    settings.set_value("language", value)
+    game.notify("Simulka", t("lang_saved", language=value))
+
+
+def ask_language():
+    current = settings.load().get("language") or "English"
+    options = [(label, (lambda v=value: set_language(v))) for value, label in LANGUAGES]
+    game.show_choices(t("lang_title"), t("lang_pick", language=current), options, cancel=t("cancel"))
+
+
+def check_connection():
+    caps = ai.capabilities()
+    if caps["secure"] != "ok" or caps["web"] != "ok":
+        core.log_error("capabilities: %r" % (caps,))
+    game.notify("Simulka", t("checking"))
+
+    def done(resp):
+        lines = [resp.get("info") or resp.get("error") or "?", "", "Simulka " + version.label()]
+        if caps["secure"] != "ok":
+            lines.append("Secure connections: %s" % caps["secure"])
+        game.show_ok(t("check_title"), "\n".join(lines), ok=t("ok"))
+
+    game.run_in_background(ai.test_connection, done)
+
+
+def announce_version():
+    """After a lot loads: notices about the old SimChatter mod, then (once per version) which
+    version is running."""
+    try:
+        from simulka import migrate
+        if migrate.take_notice():
+            game.notify("Simulka", t("migrated"))
+        if migrate.old_mod_still_installed():
+            game.notify("Simulka", t("old_mod_installed"))
+    except Exception as e:
+        core.log_error("SimChatter check failed: %r" % (e,))
+    path = os.path.join(core.data_dir(), "version.txt")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            seen = fh.read().strip()
+    except (IOError, OSError):
+        seen = ""
+    if seen == version.label():
+        return
+    game.notify("Simulka", t("loaded", version=version.label()))
+    try:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(version.label())
+    except (IOError, OSError) as e:
+        core.log_error("can't save version.txt: %r" % (e,))

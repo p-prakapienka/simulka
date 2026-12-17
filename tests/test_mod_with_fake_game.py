@@ -1,0 +1,321 @@
+# -*- coding: utf-8 -*-
+"""Plays the mod the way a player would, against stand-ins for the game's modules.
+
+This checks the mod's own flow (menus, dialogs, buttons, background answers).
+It cannot prove the real game behaves identically; that needs an in-game test.
+"""
+import os
+import sys
+import tempfile
+import time
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TESTS = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(ROOT, "mod"))
+sys.path.insert(0, TESTS)
+os.environ["NO_PROXY"] = os.environ["no_proxy"] = "127.0.0.1,localhost"
+MOD_DIR = tempfile.mkdtemp()
+os.environ["SIMULKA_MOD_DIR"] = MOD_DIR
+
+import fake_game as g  # noqa: E402  (installs the fake game modules)
+import fake_ai  # noqa: E402
+
+for _name in [m for m in sys.modules if m == "simulka" or m.startswith("simulka.")]:
+    del sys.modules[_name]  # load fresh, with the fake game modules in place
+import simulka  # noqa: E402,F401  (runs the mod's __init__ like the game does)
+from simulka import ai, core, interactions, settings  # noqa: E402
+
+core.set_mod_dir(MOD_DIR)
+
+
+class PlayTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = fake_ai.start()
+        cls.port = cls.server.server_address[1]
+        g.load_zone()  # the game finishes loading a lot -> menu gets installed
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def setUp(self):
+        del g.SHOWN[:], g.OUTPUT[:], fake_ai.CALLS[:]
+        fake_ai.BEHAVIOUR.clear()
+        ai.CHAIN.__init__()
+        ai.RETRY_DELAYS[:] = [0.0, 0.0]
+        self.write_settings()
+
+    def write_settings(self, **kw):
+        with open(settings.path(), "w", encoding="utf-8") as fh:
+            fh.write(fake_ai.settings_text(self.port, **kw))
+
+    def wait_for_dialog(self, count, timeout=8):
+        end = time.time() + timeout
+        while len(g.SHOWN) < count and time.time() < end:
+            g.run_timers()
+            time.sleep(0.03)
+        self.assertGreaterEqual(len(g.SHOWN), count, "expected a dialog; shown: %r" %
+                                [d.title_text() for d in g.SHOWN])
+        return g.SHOWN[-1]
+
+    # ------------------------------------------------------------ menu
+    def test_menu_on_other_sim_keeps_game_options(self):
+        labels = g.menu_labels(g.ALEX, g.MIA)
+        self.assertEqual(labels, ["Simulka: Talk...", "Simulka: Quick Chat...",
+                                  "Simulka: Memory & Notes..."])
+        affs = g.pie_menu(g.ALEX, g.MIA)
+        self.assertIn(g.VanillaSocial, affs)  # the game's own options are still there
+
+    def test_menu_on_self_has_notes_and_settings(self):
+        self.assertEqual(g.menu_labels(g.ALEX, g.ALEX), ["Simulka: Memory & Notes...", "Simulka: Settings..."])
+
+    def test_notes_on_your_own_sim_and_shown_everywhere(self):
+        ai.clear_notes("7", "world")
+        ai.clear_notes("7", "1")
+        g.click(g.ALEX, g.ALEX, "Simulka: Memory & Notes...")
+        menu = g.SHOWN[-1]
+        self.assertIn("What the AI knows about Alex.", menu.body_text())
+        self.assertIn("No notes about Alex yet.", menu.body_text())
+        self.assertEqual(menu.button_labels(), ["Add a note about Alex...", "Add a story note for this save...", "Close"])
+        menu.press("Add a note about Alex...")
+        g.SHOWN[-1].type_and_ok("dreams of opening a bakery")
+        menu = g.SHOWN[-1]                     # the window comes back, showing the new note
+        self.assertIn("Notes about Alex:\n- dreams of opening a bakery", menu.body_text())
+        self.assertIn("Delete notes about Alex", menu.button_labels())
+        # the same note is visible when Mia controls the household and clicks Alex
+        g.click(g.MIA, g.ALEX, "Simulka: Memory & Notes...")
+        self.assertIn("- dreams of opening a bakery", g.SHOWN[-1].body_text())
+        self.assertIn("Undo the last exchange", g.SHOWN[-1].button_labels())
+        g.SHOWN[-1].press("Delete notes about Alex")
+        g.SHOWN[-1].ok()                        # confirm
+        self.assertIn("No notes about Alex yet.", g.SHOWN[-1].body_text())
+        self.assertEqual(ai.get_notes("7")["sims"].get("1"), None)
+
+    def test_not_offered_to_autonomy_or_pets_or_objects(self):
+        self.assertEqual(g.menu_labels(g.ALEX, g.MIA, source=g.InteractionSource.AUTONOMY), [])
+        self.assertEqual(g.menu_labels(g.ALEX, g.DOG), [])
+        chair = g.GameObject()
+        self.assertEqual([a for a in chair.super_affordances() if hasattr(a, "get_name")], [])
+
+    def test_install_is_idempotent_and_class_level_call_works(self):
+        before = g.ScriptObject.__dict__["super_affordances"]
+        self.assertTrue(interactions.install())
+        self.assertIs(g.ScriptObject.__dict__["super_affordances"], before)
+        self.assertEqual(tuple(g.Sim.super_affordances()), (g.VanillaSocial,))  # no instance: unchanged
+
+    def test_interactions_meet_game_requirements(self):
+        guids = set()
+        for cls in interactions._classes:
+            self.assertFalse(cls.INSTANCE_SUBCLASSES_ONLY)
+            self.assertTrue(cls.immediate)
+            self.assertFalse(cls.allow_autonomous)
+            guids.add(cls.guid64)
+        self.assertEqual(len(guids), len(interactions._classes))
+
+    def test_menu_in_russian(self):
+        settings.set_value("language", "Russian")
+        self.assertIn("Simulka: Сказать...", g.menu_labels(g.ALEX, g.MIA))
+
+    # ------------------------------------------------------------ talking
+    def test_talk_reply_loop(self):
+        g.click(g.ALEX, g.MIA, "Simulka: Talk...")
+        box = g.SHOWN[-1]
+        self.assertEqual(box.body_text(), "What does Alex say to Mia?")
+        self.assertEqual(box.text_ok(), "Say it")
+        self.assertEqual(box.last_msg.text_input[0].max_length, 400)
+        self.assertEqual(box.last_msg.text_input[0].height, 120)   # a few lines, not one
+        box.type_and_ok("Hey, want to paint?")
+
+        reply = self.wait_for_dialog(4)
+        # both lines also go to the notification wall, as the Sims speaking
+        said, answered = g.SHOWN[1], g.SHOWN[2]
+        speech = g.UiDialogNotification.UiDialogNotificationVisualType.SPEECH
+        self.assertEqual((said.title_text(), said.body_text(), said.visual_type), ("Alex Rivera", "Hey, want to paint?", speech))
+        self.assertEqual((answered.title_text(), answered.visual_type), ("Mia Chen", speech))
+        self.assertEqual(answered.body_text(), "Reply from gemini\n(Mia wants to laugh)")
+        self.assertIs(said.icon[1], g.ALEX.get_sim_instance())      # each with the speaker's portrait
+        self.assertIs(answered.icon[1], g.MIA.get_sim_instance())
+        self.assertEqual(reply.title_text(), "Mia Chen (playful)")
+        self.assertIn("Alex: Hey, want to paint?", reply.body_text())
+        self.assertIn("Mia: Reply from gemini", reply.body_text())
+        self.assertEqual((reply.text_ok(), reply.text_cancel()), ("Reply", "Close"))
+        self.assertEqual(reply.icon[0], "icon")
+        prompt = fake_ai.CALLS[-1][1]["messages"][1]["content"]
+        for needle in ("Goofball", "Snob", "Hot Headed", "Painter level 4", "friendship 42/100",
+                       "Good Friends", "Painter's Loft", "Willow Creek", "Tuesday", "18:05"):
+            self.assertIn(needle, prompt)
+
+        reply.ok()  # "Reply" opens the text box again
+        self.assertEqual(g.SHOWN[-1].body_text(), "What does Alex say to Mia?")
+        g.SHOWN[-1].type_and_ok("Sure, let's go.")
+        self.wait_for_dialog(8)
+        self.assertIn("Hey, want to paint?", fake_ai.CALLS[-1][1]["messages"][1]["content"])  # memory
+        self.assertFalse(any(a.active for a in g.ALARMS))  # timer stops when idle
+
+    def test_russian_reply_is_fully_translated(self):
+        settings.set_value("language", "Russian")
+        g.click(g.ALEX, g.MIA, "Simulka: Сказать...")
+        g.SHOWN[-1].type_and_ok("Привет!")
+        reply = self.wait_for_dialog(4)
+        self.assertEqual(reply.title_text(), "Mia Chen (игривое настроение)")
+        self.assertIn("(Mia хочет рассмеяться)", reply.body_text())
+        self.assertEqual(g.SHOWN[2].body_text(), "Reply from gemini\n(Mia хочет рассмеяться)")
+        self.assertEqual((reply.text_ok(), reply.text_cancel()), ("Ответить", "Закрыть"))
+
+    def test_every_mood_and_gesture_has_both_languages(self):
+        from simulka import texts
+        for mood in ai.MOODS:
+            self.assertIn("mood_" + mood, texts.EN)
+            self.assertIn("mood_" + mood, texts.RU)
+        for action in ai.ACTIONS[1:]:
+            self.assertIn("action_" + action, texts.EN)
+            self.assertIn("action_" + action, texts.RU)
+        self.assertEqual(set(texts.EN), set(texts.RU))
+
+    def test_empty_or_cancelled_text_sends_nothing(self):
+        g.click(g.ALEX, g.MIA, "Simulka: Talk...")
+        g.SHOWN[-1].type_and_ok("   ")
+        g.click(g.ALEX, g.MIA, "Simulka: Talk...")
+        g.SHOWN[-1].cancel()
+        time.sleep(0.2)
+        g.run_timers()
+        self.assertEqual(fake_ai.CALLS, [])
+
+    def test_quick_chat(self):
+        g.click(g.ALEX, g.MIA, "Simulka: Quick Chat...")
+        menu = g.SHOWN[-1]
+        self.assertEqual(menu.button_labels(), ["Tell a joke", "Flirt", "Compliment", "Deep talk", "Gossip",
+                                                "Comfort", "Start an argument", "Ask about their day", "Cancel"])
+        menu.press("Tell a joke")
+        reply = self.wait_for_dialog(2)
+        self.assertIn("Alex: Why did the chicken", reply.body_text())
+        self.assertIn("tells Mia Chen a joke", fake_ai.CALLS[-1][1]["messages"][1]["content"])
+
+    def test_ai_failure_shows_message(self):
+        fake_ai.BEHAVIOUR.update(gemini="500", groq="500", ollama="500")
+        g.click(g.ALEX, g.MIA, "Simulka: Quick Chat...")
+        g.SHOWN[-1].press("Flirt")
+        msg = self.wait_for_dialog(2)
+        self.assertIn("Mia couldn't answer", msg.body_text())
+
+    # ------------------------------------------------------------ first run / settings
+    def test_first_run_without_key_guides_player(self):
+        with open(settings.path(), "w", encoding="utf-8") as fh:
+            fh.write("gemini_key =\nuse_ollama = yes\ngemini_url = http://127.0.0.1:%d/gemini\n" % self.port)
+        g.click(g.ALEX, g.MIA, "Simulka: Talk...")
+        intro = g.SHOWN[-1]
+        self.assertEqual(intro.title_text(), "Simulka needs a free key")
+        self.assertIn("aistudio.google.com/apikey", intro.body_text())
+        intro.ok()  # "Enter key"
+        box = g.SHOWN[-1]
+        self.assertIn("Paste your Gemini key", box.body_text())
+        box.type_and_ok(" AIzaPASTED_KEY_123456 \n")
+        self.assertEqual(settings.load()["gemini_key"], "AIzaPASTED_KEY_123456")
+        check = self.wait_for_dialog(len(g.SHOWN) + 1)
+        self.assertEqual(check.title_text(), "Connection check")
+        self.assertIn("Gemini: works", check.body_text())
+        self.assertEqual(fake_ai.CALLS[-1][0], "gemini")
+
+    def test_bad_key_is_refused(self):
+        g.click(g.ALEX, g.ALEX, "Simulka: Settings...")
+        g.SHOWN[-1].press("Gemini key (free, main)...")
+        g.SHOWN[-1].type_and_ok("oops")
+        self.assertIn("doesn't look like a full key", g.SHOWN[-1].body_text())
+        self.assertEqual(settings.load()["gemini_key"], "AIzaFAKEKEY_0123456789")
+
+    def test_settings_menu(self):
+        g.click(g.ALEX, g.ALEX, "Simulka: Settings...")
+        menu = g.SHOWN[-1]
+        self.assertIn("Gemini > Groq > Ollama", menu.body_text())
+        self.assertEqual(menu.button_labels()[-1], "Close")
+        menu.press("Language Sims speak...")
+        page = g.SHOWN[-1]
+        self.assertIn("Now: English", page.body_text())
+        self.assertEqual(page.button_labels(), ["English", "Русский (Russian)", "Cancel"])
+        page.press("Русский (Russian)")
+        self.assertEqual(settings.load()["language"], "Russian")
+        self.assertIn("Теперь симы говорят: Russian.", g.SHOWN[-1].body_text())
+        g.click(g.ALEX, g.ALEX, "Simulka: Настройки...")
+        self.assertEqual(g.SHOWN[-1].title_text(), "Настройки Simulka")
+        fake_ai.BEHAVIOUR["groq"] = "401"
+        g.SHOWN[-1].press("Проверить подключение")
+        self.assertEqual(g.SHOWN[-1].body_text(), "Проверяю ключи, несколько секунд...")
+        check = self.wait_for_dialog(len(g.SHOWN) + 1)
+        self.assertEqual(check.title_text(), "Проверка подключения")
+        self.assertIn("Ключ Groq не подходит", check.body_text())
+        self.assertIn("Gemini: работает", check.body_text())
+        g.click(g.ALEX, g.ALEX, "Simulka: Настройки...")
+        g.SHOWN[-1].press("Язык, на котором говорят симы...")
+        self.assertIn("Сейчас: Russian", g.SHOWN[-1].body_text())
+        g.SHOWN[-1].press("English")
+        self.assertEqual(settings.load()["language"], "English")
+        self.assertEqual(g.SHOWN[-1].body_text(), "Sims will now speak English.")
+
+    # ------------------------------------------------------------ memory
+    def test_memory_menu(self):
+        g.click(g.ALEX, g.MIA, "Simulka: Talk...")
+        g.SHOWN[-1].type_and_ok("Hi")
+        self.wait_for_dialog(2)
+
+        g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+        g.SHOWN[-1].press("Add a note about Mia...")
+        g.SHOWN[-1].type_and_ok("secretly loves jazz")
+        g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+        g.SHOWN[-1].press("Add a story note for this save...")
+        g.SHOWN[-1].type_and_ok("It always rains")
+        g.click(g.ALEX, g.MIA, "Simulka: Quick Chat...")
+        g.SHOWN[-1].press("Gossip")
+        self.wait_for_dialog(len(g.SHOWN) + 1)
+        prompt = fake_ai.CALLS[-1][1]["messages"][1]["content"]
+        self.assertIn("Mia Chen: secretly loves jazz", prompt)
+        self.assertIn("It always rains", prompt)
+
+        g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+        g.SHOWN[-1].press("Undo the last exchange")
+        self.assertEqual(g.SHOWN[-1].body_text(), "Removed the last exchange.")
+        g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+        g.SHOWN[-1].press("Forget the whole conversation")
+        g.SHOWN[-1].ok()  # confirm
+        self.assertEqual(g.SHOWN[-1].body_text(), "Memory cleared.")
+        self.assertEqual(ai.get_pair("7", "1", "2")["log"], [])
+
+    # ------------------------------------------------------------ console backup
+    def test_console_backup(self):
+        for name in ("chat", "chat.joke", "chat.settings", "chat.status", "chat.test", "chat.menu", "chat.help"):
+            self.assertIn(name, g.COMMANDS)
+        g.COMMANDS["chat"]("Mia", "Hello", "there", _connection=1)
+        reply = self.wait_for_dialog(1)
+        self.assertIn("Alex: Hello there", reply.body_text())
+        g.COMMANDS["chat.status"](_connection=1)
+        joined = "\n".join(g.OUTPUT)
+        self.assertIn("secure connections: ok", joined)
+        self.assertIn("Menu installed: yes", joined)
+
+    def test_version_shown_once_after_install_and_in_settings(self):
+        from simulka import core, version
+        vfile = os.path.join(core.data_dir(), "version.txt")
+        self.assertEqual(open(vfile).read(), version.label())   # the first load announced it
+        os.remove(vfile)
+        g.load_zone()
+        notice = g.SHOWN[-1]
+        self.assertEqual(notice.body_text(), "Simulka %s is ready. Click a Sim to chat." % version.VERSION)
+        count = len(g.SHOWN)
+        g.load_zone()                                            # same version: no second notice
+        self.assertEqual(len(g.SHOWN), count)
+        g.click(g.ALEX, g.ALEX, "Simulka: Settings...")
+        self.assertIn("Simulka version " + version.VERSION, g.SHOWN[-1].body_text())
+        g.SHOWN[-1].press("Check connection")
+        check = self.wait_for_dialog(len(g.SHOWN) + 1)
+        self.assertIn("Simulka " + version.VERSION, check.body_text())
+        core.log_error("test line")
+        with open(os.path.join(core.data_dir(), "errors.log"), encoding="utf-8") as fh:
+            self.assertIn("[v%s] test line" % version.VERSION, fh.read())
+
+    def test_settings_file_created_on_load(self):
+        self.assertTrue(os.path.exists(os.path.join(MOD_DIR, "Simulka_Settings.txt")))
+
+
+if __name__ == "__main__":
+    unittest.main()

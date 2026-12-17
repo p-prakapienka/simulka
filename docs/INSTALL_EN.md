@@ -1,0 +1,130 @@
+---
+title: "Simulka {{VERSION}}: how to install"
+lang: en
+---
+
+# Simulka: how to install
+
+*Version {{VERSION}}*
+
+Simulka lets your Sims really talk. You type what your Sim says, and the other Sim answers in their own personality, mood and relationship, and remembers what you talked about before.
+
+It's **free**: it uses Google's free AI with your own free key. Setting it up takes about **5 minutes**, once.
+
+---
+
+## Step 1. Copy the mod into your Mods folder
+
+1. Unzip `Simulka_v{{VERSION}}.zip` (Windows: right-click → **Extract All…**; Mac: double-click).
+2. Open your Mods folder:
+   * **Windows:** **File Explorer** → **Documents** → **Electronic Arts** → **The Sims 4** → **Mods**
+     (with OneDrive it may be under **OneDrive** → **Documents** → …).
+   * **Mac:** **Finder** → **Documents** → **Electronic Arts** → **The Sims 4** → **Mods**.
+3. Copy the whole **`Simulka`** folder into **Mods**.
+
+```
+Mods
+ └─ Simulka
+     └─ Simulka.ts4script
+```
+
+> Don't put it deeper inside other folders: the game only loads script mods at most one folder inside Mods.
+
+---
+
+## Step 2. Allow mods in the game
+
+1. Start The Sims 4.
+2. Menu (**…** at the top right) → **Game Options** → **Other**.
+3. Tick **Enable Custom Content and Mods** and **Script Mods Allowed**.
+4. Click **Apply Changes** and **restart the game**.
+
+> After big game updates the game sometimes turns mods off again. If Simulka disappears after an update, repeat this step.
+
+---
+
+## Step 3. Get your free key
+
+1. In your web browser, go to <https://aistudio.google.com/apikey> and sign in with your Google account.
+2. Click **Create API key** (if it asks about a project, let it create a new one).
+3. Click the copy button next to the key. It's a long text starting with `AIza…`.
+
+No card needed. Keep the key private, like a password.
+
+---
+
+## Step 4. Enter the key in the game
+
+1. Load a household.
+2. **Click your own Sim** → **Simulka: Settings…** → **Gemini key…**
+3. Paste the key (**Ctrl+V**, Mac: **Cmd+V**) and click **Save**.
+4. After a few seconds you should see **Gemini: works**. Done! 🎉
+
+> Tip: if you click another Sim before entering a key, Simulka shows the same steps and a button to enter it.
+
+---
+
+## How to play
+
+**Click another Sim** and pick from the menu:
+
+| Menu option | What happens |
+|---|---|
+| **Simulka: Talk…** | Type what your Sim says (the box fits a few lines). The other Sim answers in a window with their portrait and mood. Click **Reply** to keep talking, or **Close**. Both lines also appear in the messages at the top right, so you can scroll back through the conversation. |
+| **Simulka: Quick Chat…** | Pick *Tell a joke*, *Flirt*, *Compliment*, *Deep talk*, *Gossip*, *Comfort*, *Start an argument* or *Ask about their day*. The AI writes both lines. |
+| **Simulka: Memory & Notes…** | Shows what the AI knows about that Sim. Add a note it always remembers about them (*"is secretly afraid of the dark"*), a note for the whole save (*"everyone in town is a vampire"*), delete notes, undo the last exchange, or make them forget the conversation. Works on your own Sim too. |
+
+**Click your own Sim** → **Simulka: Memory & Notes…** for notes about your Sim, or **Simulka: Settings…** to change keys, change the language Sims speak, or check the connection.
+
+**Good to know**
+
+* Sims remember earlier conversations, separately for each pair of Sims and each save.
+* Pick the language Sims speak in Settings → **Language Sims speak…**: **English** or **Русский (Russian)**. With Russian, the Simulka menus switch to Russian too.
+* Sometimes a reply comes with a gesture, like *(Mia wants to hug)*. For now it's only text.
+* The free plan gives a few hundred replies a day and resets daily.
+* Pets don't talk.
+
+---
+
+## Optional: more free replies (Groq)
+
+If you chat a lot and run out of Gemini's daily replies, Simulka can switch to Groq automatically.
+
+1. Go to <https://console.groq.com/keys> and sign up (free).
+2. Click **Create API Key**, type any name, click **Submit**, and **copy the key right away**. It starts with `gsk_` and is shown only once.
+3. In the game: click your Sim → **Simulka: Settings…** → **Groq key…** → paste → **Save**.
+
+---
+
+## Optional: offline AI on your own computer (Ollama)
+
+For a strong gaming PC (graphics card with 8 GB or more of video memory) or a Mac with an M1 or newer chip and 16 GB of memory. Simulka uses it only when the online AIs can't answer. The game can stutter for a moment while it thinks.
+
+1. Install Ollama from <https://ollama.com/download>.
+2. Open **Command Prompt** (Windows) or **Terminal** (Mac), type `ollama pull gemma4:e4b` and press Enter (it downloads several GB).
+3. Nothing else to do: Simulka finds it by itself.
+
+---
+
+## Problems and fixes
+
+| What you see | What to do |
+|---|---|
+| No **Simulka** options when you click a Sim | Check Steps 1 and 2, then restart the game. Load the household again after the restart. |
+| *"key looks wrong"* | Copy the key again from the website and enter it again in **Settings**. |
+| Pasting doesn't work in the key box | Open `Mods/Simulka/Simulka_Settings.txt` (it appears after the first game start) with Notepad (Mac: TextEdit), paste the key right after `gemini_key =`, and save. |
+| *"free limit reached"* | Today's free replies are used up. Wait until tomorrow, or add a Groq key. |
+| *"Gemini is overloaded right now"* | Google's servers are busy (HTTP 503); your key is fine. Simulka already retried and tried other Gemini models. Wait a minute and try again. A free Groq key (see above) lets Simulka switch automatically. |
+| *"can't trust …"* or *"secure connection … failed"* | Check that your PC's date and time are correct, then try again. If it keeps happening, send `Mods/Simulka/SimulkaData/errors.log` to the mod author. |
+| Anything else | Send `Mods/Simulka/SimulkaData/errors.log` to the mod author. |
+
+**Privacy:** on the free plan Google may use what you send to improve its products. Simulka sends only your Sims' names, traits and dialogue, so don't type real personal information into conversations.
+
+**Coming from SimChatter?** Simulka is the new name of SimChatter.
+1. Copy the `Simulka` folder into **Mods**. Leave the old `SimChatter` folder there for now.
+2. Start the game and load a household. Simulka copies your keys and your Sims' memories from SimChatter and tells you so.
+3. Quit the game, delete the `Mods/SimChatter` folder, and start the game again. Until you do, a message reminds you, because both mods would show their menus.
+
+**To update to a new version,** copy the new `Simulka` folder into **Mods** and choose **Replace the files** when asked. Your keys and your Sims' memories are kept. In the game a message shows the new version, and **Simulka: Settings…** always shows which version you have.
+
+**To remove the mod,** delete the `Mods/Simulka` folder.

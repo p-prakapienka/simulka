@@ -1,0 +1,92 @@
+"""A fake OpenAI-style server standing in for Gemini, Groq and Ollama in tests."""
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# behaviour per provider path: "ok", "429day", "500", "401", "400json", "plain",
+# "503" (always overloaded), "503main" (only the default Gemini model is overloaded)
+MAIN_MODEL = "gemini-3.1-flash-lite"
+MODELS = ["models/gemini-3.1-flash-lite", "models/gemini-2.5-flash", "models/gemini-3.5-flash-preview",
+          "models/gemini-2.5-flash-preview-tts", "models/gemini-2.5-flash-image", "models/gemini-flash-latest",
+          "models/text-embedding-004", "models/gemini-2.5-pro"]
+BEHAVIOUR = {}
+CALLS = []
+
+
+class FakeAI(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        name = self.path.strip("/").split("/")[0]
+        CALLS.append((name, {"GET": self.path}))
+        if self.path.rstrip("/").endswith("/models"):
+            return self._send(200, {"object": "list", "data": [{"id": m, "object": "model"} for m in MODELS]})
+        return self._send(404, {"error": "not found"})
+
+    def do_POST(self):
+        name = self.path.strip("/").split("/")[0]
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        CALLS.append((name, body))
+        mode = BEHAVIOUR.get(name, "ok")
+        if mode == "429day":
+            return self._send(429, {"error": {"message": "Quota exceeded: requests per day"}})
+        if mode == "500":
+            return self._send(500, {"error": "boom"})
+        if mode == "503" or (mode == "503main" and body.get("model") == MAIN_MODEL):
+            return self._send(503, {"error": {"code": 503, "message": "The model is overloaded. Please try again later.",
+                                              "status": "UNAVAILABLE"}})
+        if mode == "401":
+            return self._send(401, {"error": "API key not valid"})
+        if mode == "400json" and "response_format" in body:
+            return self._send(400, {"error": "response_format not supported"})
+        user = body["messages"][-1]["content"]
+        if "Summarize" in user:
+            content = "They are old friends who joke a lot."
+        elif mode == "plain":
+            content = "Oh, hi! Nice to see you."
+        else:
+            content = "```json\n" + json.dumps({
+                "actor_line": "Why did the chicken cross the road?",
+                "reply": "Reply from %s" % name, "mood": "Playful", "action": "laugh"}) + "\n```"
+        self._send(200, {"choices": [{"message": {"role": "assistant", "content": content}}]})
+
+    def _send(self, code, obj):
+        data = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def start():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), FakeAI)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def start_tls(cert, key, chain=None):
+    """The same fake AI over https, for testing the mod's own TLS client."""
+    import ssl
+    server = ThreadingHTTPServer(("127.0.0.1", 0), FakeAI)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    certfile = cert
+    if chain:
+        import tempfile
+        fd, certfile = tempfile.mkstemp(suffix=".pem")
+        with open(fd, "w") as fh:
+            fh.write(open(cert).read() + open(chain).read())
+    ctx.load_cert_chain(certfile, key)
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def settings_text(port, gemini="AIzaFAKEKEY_0123456789", groq="gsk_FAKEKEY_0123456789",
+                  ollama="yes", extra=""):
+    base = "http://127.0.0.1:%d" % port
+    return (
+        "gemini_key = %s\ngroq_key = %s\nlanguage = English\nuse_ollama = %s\n"
+        "gemini_url = %s/gemini\ngroq_url = %s/groq\nollama_url = %s/ollama\n%s"
+    ) % (gemini, groq, ollama, base, base, base, extra)

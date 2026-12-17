@@ -1,0 +1,320 @@
+"""Tests for the mod's AI, settings and memory code (no game needed).
+
+Run:  python -m unittest discover -s tests -v
+"""
+import os
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "mod"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+os.environ["NO_PROXY"] = os.environ["no_proxy"] = "127.0.0.1,localhost"
+os.environ.setdefault("SIMULKA_MOD_DIR", tempfile.mkdtemp())
+
+import fake_ai  # noqa: E402
+from simulka import ai, core, migrate, settings, worker  # noqa: E402
+
+
+def chat_request(msg="Hi Mia!", style="talk"):
+    return {"style": style, "message": msg, "save_id": "slot1",
+            "actor": {"id": "1", "name": "Alex Rivera", "traits": ["Goofball"]},
+            "target": {"id": "2", "name": "Mia Chen", "traits": ["Snob"], "mood": "Tense"},
+            "context": {"time": "18:30", "relationship": {"friendship": 40, "bits": ["Friends"]}}}
+
+
+class Base(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = fake_ai.start()
+        cls.port = cls.server.server_address[1]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def setUp(self):
+        fake_ai.BEHAVIOUR.clear()
+        del fake_ai.CALLS[:]
+        self.tmp = tempfile.mkdtemp()
+        core.set_mod_dir(self.tmp)
+        ai.CHAIN.__init__()
+        ai.RETRY_DELAYS[:] = [0.0, 0.0]
+        ai._alt_model.clear()
+        ai._model_list.clear()
+        self.write_settings()
+
+    def write_settings(self, **kw):
+        with open(os.path.join(self.tmp, settings.FILE_NAME), "w", encoding="utf-8") as fh:
+            fh.write(fake_ai.settings_text(self.port, **kw))
+
+    def provs(self):
+        return ai.providers_from_settings(settings.load())
+
+
+class SettingsTests(Base):
+    def test_file_created_with_template(self):
+        os.remove(settings.path())
+        s = settings.load()
+        self.assertEqual(s["gemini_key"], "")
+        text = open(settings.path(), encoding="utf-8").read()
+        self.assertIn("gemini_key = \n", text)
+        self.assertIn("https://aistudio.google.com/apikey", text)
+
+    def test_forgiving_parsing(self):
+        parsed = settings.parse('﻿  GEMINI_KEY =  "AIzaABC123456789"  \n# comment = x\n'
+                                'groq_key=“gsk_123456789012”\nlanguage = Russian\n')
+        self.assertEqual(parsed["gemini_key"], "AIzaABC123456789")
+        self.assertEqual(parsed["groq_key"], "gsk_123456789012")
+        self.assertEqual(parsed["language"], "Russian")
+        self.assertNotIn("# comment", parsed)
+
+    def test_set_value_keeps_other_values(self):
+        settings.set_value("language", "Polish")
+        s = settings.load()
+        self.assertEqual(s["language"], "Polish")
+        self.assertEqual(s["groq_key"], "gsk_FAKEKEY_0123456789")
+
+    def test_only_configured_providers_used(self):
+        self.write_settings(gemini="", groq="PASTE", ollama="no")
+        self.assertEqual(self.provs(), [])
+        self.write_settings(gemini="", ollama="yes")
+        self.assertEqual([p["name"] for p in self.provs()], ["Groq", "Ollama"])
+
+
+class ChainTests(Base):
+    def test_gemini_first(self):
+        text, used = ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
+        self.assertEqual(used, "Gemini")
+        self.assertEqual(fake_ai.CALLS[0][1]["model"], "gemini-3.1-flash-lite")
+
+    def test_fallback_order_and_pause(self):
+        fake_ai.BEHAVIOUR["gemini"] = "429day"
+        _, used = ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
+        self.assertEqual(used, "Groq")
+        self.assertGreater(ai.CHAIN.status(self.provs())[0]["paused_for"], 1000)
+        del fake_ai.CALLS[:]
+        ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
+        self.assertEqual([c[0] for c in fake_ai.CALLS], ["groq"])
+        fake_ai.BEHAVIOUR["groq"] = "500"
+        _, used = ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
+        self.assertEqual(used, "Ollama")
+
+    def test_all_fail_gives_readable_message(self):
+        fake_ai.BEHAVIOUR.update(gemini="401", groq="429day", ollama="500")
+        with self.assertRaises(ai.ProviderError) as cm:
+            ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
+        msg = str(cm.exception)
+        self.assertIn("Gemini key looks wrong", msg)
+        self.assertIn("Groq free limit reached", msg)
+
+    def test_no_keys_message(self):
+        with self.assertRaises(ai.ProviderError) as cm:
+            ai.CHAIN.complete([], [])
+        self.assertIn("Simulka: Settings", str(cm.exception))
+
+    def test_retry_without_json_mode_on_400(self):
+        fake_ai.BEHAVIOUR["gemini"] = "400json"
+        _, used = ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
+        self.assertEqual(used, "Gemini")
+        self.assertIn("response_format", fake_ai.CALLS[0][1])
+        self.assertNotIn("reasoning_effort", fake_ai.CALLS[1][1])
+
+    def test_secure_connections_available(self):
+        self.assertEqual(ai.capabilities()["secure"], "ok")
+
+
+class BusyTests(Base):
+    def posts(self, name):
+        return [c[1]["model"] for c in fake_ai.CALLS if c[0] == name and "model" in c[1]]
+
+    def test_short_overload_is_retried_on_the_same_model(self):
+        calls = {"n": 0}
+        real = ai.call_provider
+
+        def flaky(prov, *a, **k):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise ai.ProviderError("HTTP 503", status=503)
+            return real(prov, *a, **k)
+        ai.call_provider = flaky
+        try:
+            _, used = ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
+        finally:
+            ai.call_provider = real
+        self.assertEqual(used, "Gemini")
+        self.assertEqual(calls["n"], 2)
+
+    def test_busy_main_model_switches_to_another_flash_model(self):
+        fake_ai.BEHAVIOUR["gemini"] = "503main"
+        text, used = ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
+        self.assertEqual(used, "Gemini")
+        # 3 tries on the main model, then the best other text "flash" model the key can use
+        self.assertEqual(self.posts("gemini"), ["gemini-3.1-flash-lite"] * 3 + ["gemini-2.5-flash"])
+        self.assertEqual(ai.alternative_models(self.provs()[0], limit=5),
+                         ["gemini-2.5-flash", "gemini-flash-latest", "gemini-3.5-flash-preview"])
+        del fake_ai.CALLS[:]
+        ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
+        self.assertEqual(self.posts("gemini"), ["gemini-2.5-flash"])   # remembered for a while
+        self.assertFalse([c for c in fake_ai.CALLS if "GET" in c[1]])  # model list cached
+
+    def test_everything_busy_falls_back_to_groq_then_explains(self):
+        fake_ai.BEHAVIOUR["gemini"] = "503"
+        _, used = ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
+        self.assertEqual(used, "Groq")
+        ai.CHAIN.__init__()
+        self.write_settings(groq="", ollama="no")
+        with self.assertRaises(ai.ProviderError) as cm:
+            ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
+        msg = str(cm.exception)
+        self.assertIn("Gemini is overloaded right now", msg)
+        self.assertIn("add a free Groq key", msg)
+
+    def test_busy_message_in_russian(self):
+        settings.set_value("language", "Russian")
+        e = ai.ProviderError("HTTP 503", status=503)
+        self.assertEqual(ai.friendly_error("Gemini", e),
+                         "Gemini сейчас перегружен (проблема на его серверах, а не с вашим ключом). "
+                         "Попробуйте через минуту")
+
+
+class ChatTests(Base):
+    def test_chat_memory_notes_undo_reset(self):
+        resp = ai.chat(chat_request())
+        self.assertTrue(resp["ok"])
+        self.assertEqual((resp["reply"], resp["actor_line"], resp["mood"], resp["action"]),
+                         ("Reply from gemini", "Hi Mia!", "playful", "laugh"))
+        resp = ai.chat(chat_request(msg="", style="joke"))
+        self.assertEqual(resp["actor_line"], "Why did the chicken cross the road?")
+        self.assertEqual(len(ai.get_pair("slot1", "2", "1")["log"]), 4)
+
+        ai.add_note("slot1", "world", "Rainy town")
+        ai.add_note("slot1", "2", "Is a spy")
+        ai.chat(chat_request(msg="Remember me?"))
+        prompt = fake_ai.CALLS[-1][1]["messages"][1]["content"]
+        for needle in ("Why did the chicken", "Rainy town", "Mia Chen: Is a spy", "friendship 40/100",
+                       'Alex Rivera says to you: "Remember me?"'):
+            self.assertIn(needle, prompt)
+
+        self.assertEqual(ai.undo_pair("slot1", "1", "2"), 2)
+        self.assertEqual(len(ai.get_pair("slot1", "1", "2")["log"]), 4)
+        self.assertTrue(ai.reset_pair("slot1", "1", "2"))
+        self.assertEqual(ai.get_pair("slot1", "1", "2")["log"], [])
+        ai.clear_notes("slot1", "world")
+        self.assertEqual(ai.get_notes("slot1")["world"], [])
+
+    def test_language_setting_reaches_prompt(self):
+        settings.set_value("language", "Russian")
+        ai.chat(chat_request())
+        self.assertIn("Write the dialogue in Russian", fake_ai.CALLS[-1][1]["messages"][0]["content"])
+
+    def test_summary(self):
+        settings.set_value("memory_lines", "12")
+        for i in range(7):
+            ai.chat(chat_request(msg="line %d" % i))
+        pair = ai.get_pair("slot1", "1", "2")
+        self.assertEqual(pair["summary"], "They are old friends who joke a lot.")
+        self.assertLessEqual(len(pair["log"]), 12)
+
+    def test_chat_error_is_returned_not_raised(self):
+        fake_ai.BEHAVIOUR.update(gemini="500", groq="500", ollama="500")
+        resp = ai.chat(chat_request())
+        self.assertFalse(resp["ok"])
+        self.assertIn("No AI could answer", resp["error"])
+
+    def test_test_connection(self):
+        fake_ai.BEHAVIOUR["groq"] = "401"
+        info = ai.test_connection()["info"]
+        self.assertIn("Gemini: works", info)
+        self.assertIn("Groq key looks wrong", info)
+        self.assertIn("Ollama: works", info)
+
+    def test_parse_reply_variants(self):
+        self.assertEqual(ai.parse_reply("Just text")["reply"], "Just text")
+        r = ai.parse_reply('Sure! {"reply": "Hey", "mood": "ANGRY", "action": "high five"}')
+        self.assertEqual((r["reply"], r["mood"], r["action"]), ("Hey", "angry", "high_five"))
+
+
+class WorkerTests(unittest.TestCase):
+    def test_background_and_fallback(self):
+        got = []
+        worker.submit(lambda: {"ok": True, "n": 1}, got.append)
+        worker.submit(lambda: 1 / 0, got.append)
+        worker.wait_all()
+        self.assertEqual(len(got), 2)
+        self.assertFalse(worker.has_pending())
+        self.assertTrue(any(not g["ok"] for g in got))
+        worker.THREADS_WORK[0] = False
+        try:
+            worker.submit(lambda: {"ok": True}, got.append)
+            worker.poll()
+            self.assertEqual(len(got), 3)
+        finally:
+            worker.THREADS_WORK[0] = True
+
+
+class MigrationTests(unittest.TestCase):
+    """Simulka used to be SimChatter: keys and memories come along, nothing is lost."""
+
+    def setUp(self):
+        self.mods = tempfile.mkdtemp()
+        self.old = os.path.join(self.mods, "SimChatter")
+        self.new = os.path.join(self.mods, "Simulka")
+        os.makedirs(os.path.join(self.old, "SimChatterData", "memory", "save_7"))
+        os.makedirs(self.new)
+        with open(os.path.join(self.old, "SimChatter_Settings.txt"), "w") as fh:
+            fh.write("gemini_key = AIzaOLD_KEY_1234567890\nlanguage = Russian\n")
+        with open(os.path.join(self.old, "SimChatterData", "memory", "save_7", "pair_1_2.json"), "w") as fh:
+            fh.write('{"log": [{"who": "Mia", "text": "hi"}]}')
+        with open(os.path.join(self.old, "SimChatterData", "errors.log"), "w") as fh:
+            fh.write("old errors\n")
+        open(os.path.join(self.old, "SimChatter.ts4script"), "w").close()
+        core.set_mod_dir(self.new)
+
+    def test_keys_and_memories_come_along_once(self):
+        self.assertTrue(migrate.run())
+        s = settings.load()
+        self.assertEqual((s["gemini_key"], s["language"]), ("AIzaOLD_KEY_1234567890", "Russian"))
+        self.assertEqual(ai.get_pair("7", "2", "1")["log"], [{"who": "Mia", "text": "hi"}])
+        self.assertFalse(os.path.exists(os.path.join(self.new, "SimulkaData", "errors.log.old")))
+        with open(os.path.join(self.new, "SimulkaData", "errors.log")) as fh:
+            self.assertNotIn("old errors", fh.read())
+        self.assertTrue(os.path.exists(os.path.join(self.old, "SimChatter_Settings.txt")))  # old untouched
+        self.assertTrue(migrate.take_notice())
+        self.assertFalse(migrate.take_notice())          # the player is told once
+        settings.set_value("language", "English")
+        self.assertFalse(migrate.run())                  # never again: Simulka's own settings win
+        self.assertEqual(settings.load()["language"], "English")
+
+    def test_old_mod_still_installed_is_noticed(self):
+        self.assertTrue(migrate.old_mod_still_installed())
+        os.remove(os.path.join(self.old, "SimChatter.ts4script"))
+        self.assertFalse(migrate.old_mod_still_installed())
+
+    def test_fresh_install_without_simchatter(self):
+        import shutil
+        shutil.rmtree(self.old)
+        self.assertFalse(migrate.run())
+        self.assertFalse(migrate.take_notice())
+        self.assertFalse(migrate.old_mod_still_installed())
+
+
+class CoreTests(unittest.TestCase):
+    def test_match_sim(self):
+        cands = [{"first": "Bella", "last": "Goth", "nearby": False},
+                 {"first": "Bella", "last": "Smith", "nearby": True},
+                 {"first": "Don", "last": "Lothario", "nearby": False}]
+        t, rest, amb = core.match_sim(["Bella", "Goth", "hi"], cands)
+        self.assertEqual((t["last"], rest, amb), ("Goth", ["hi"], []))
+        t, rest, _ = core.match_sim(["bella:", "hello"], cands)
+        self.assertEqual((t["last"], rest), ("Smith", ["hello"]))
+        self.assertIsNone(core.match_sim(["Nobody"], cands)[0])
+
+    def test_find_mod_dir(self):
+        p = os.path.join(os.sep, "x", "Mods", "Simulka", "Simulka.ts4script", "simulka", "core.py")
+        self.assertEqual(core.find_mod_dir(p), os.path.join(os.sep, "x", "Mods", "Simulka"))
+
+
+if __name__ == "__main__":
+    unittest.main()
