@@ -121,7 +121,7 @@ def chat_status(_connection=None):
     output("Menu installed: %s" % ("yes" if interactions._wrapper else "no (type chat.menu)"))
     provs = ai.providers_from_settings(s)
     if not provs:
-        output("No AI key yet: click your Sim > Simulka: Settings > Gemini key")
+        output("No AI chosen yet: click your Sim > Simulka: Settings")
     for p in ai.CHAIN.status(provs):
         state = "paused %ds (%s)" % (p["paused_for"], p["last_error"]) if p["paused_for"] else "ready"
         output("  %s [%s]: %s, used today: %s" % (p["name"], p["model"], state, p["used_today"]))

@@ -51,6 +51,8 @@ Mods
 
 No card needed. Keep the key private, like a password.
 
+> Gemini doesn't work in your country (for example Russia or Belarus)? Skip to [Gemini doesn't work where you live](#no-gemini) below.
+
 ---
 
 ## Step 4. Enter the key in the game
@@ -86,6 +88,23 @@ No card needed. Keep the key private, like a password.
 
 ---
 
+## Gemini doesn't work where you live {#no-gemini}
+
+Google's Gemini isn't available in some countries, for example Russia and Belarus. Use one of these free options instead.
+
+**Option 1: a free Z.ai key (recommended).** Z.ai is a Chinese AI company; its GLM Flash model is free.
+
+1. Go to <https://z.ai/model-api> and sign up (email or Google account). No card needed.
+2. Open <https://z.ai/manage-apikey/apikey-list>, click **Create a new API key**, type any name and copy the key.
+3. In the game: click your Sim → **Simulka: Settings…** → **Z.ai key…** → paste → **Save**.
+4. After a few seconds you should see **Z.ai: works**.
+
+**Option 2: no key at all.** In the game: click your Sim → **Simulka: Settings…** → **Use the free server without a key**. You should see **OVHcloud: works**. This free server (OVHcloud, in Europe) answers only a few messages a minute, so wait a moment between messages. In Russia some internet providers slow down connections to European servers, so it may not work for everyone.
+
+You can use both: Simulka tries Z.ai first and the free server when Z.ai can't answer.
+
+---
+
 ## Optional: more free replies (Groq)
 
 If you chat a lot and run out of Gemini's daily replies, Simulka can switch to Groq automatically.
@@ -115,10 +134,11 @@ For a strong gaming PC (graphics card with 8 GB or more of video memory) or a Ma
 | Pasting doesn't work in the key box | Open `Mods/Simulka/Simulka_Settings.txt` (it appears after the first game start) with Notepad (Mac: TextEdit), paste the key right after `gemini_key =`, and save. |
 | *"free limit reached"* | Today's free replies are used up. Wait until tomorrow, or add a Groq key. |
 | *"Gemini is overloaded right now"* | Google's servers are busy (HTTP 503); your key is fine. Simulka already retried and tried other Gemini models. Wait a minute and try again. A free Groq key (see above) lets Simulka switch automatically. |
+| *"isn't available from your internet connection"* | The free server can't be reached from your country or provider. Use a free Z.ai key instead (see above). |
 | *"can't trust …"* or *"secure connection … failed"* | Check that your PC's date and time are correct, then try again. If it keeps happening, send `Mods/Simulka/SimulkaData/errors.log` to the mod author. |
 | Anything else | Send `Mods/Simulka/SimulkaData/errors.log` to the mod author. |
 
-**Privacy:** on the free plan Google may use what you send to improve its products. Simulka sends only your Sims' names, traits and dialogue, so don't type real personal information into conversations.
+**Privacy:** on free plans the AI companies (Google, Groq, Z.ai, OVHcloud) may use what you send to improve their products. Simulka sends only your Sims' names, traits and dialogue, so don't type real personal information into conversations.
 
 **Coming from SimChatter?** Simulka is the new name of SimChatter.
 1. Copy the `Simulka` folder into **Mods**. Leave the old `SimChatter` folder there for now.

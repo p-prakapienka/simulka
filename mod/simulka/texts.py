@@ -65,6 +65,11 @@ EN = {
                           "Please delete the Mods/SimChatter folder and restart the game."),
     "set_gemini": "Gemini key (free, main)...",
     "set_groq": "Groq key (free, backup)...",
+    "set_zai": "Z.ai key (free; for Russia and Belarus)...",
+    "free_turn_on": "Use the free server without a key",
+    "free_turn_off": "Stop using the free server without a key",
+    "free_on": "Free server on: Sims can talk without a key. It answers a few messages a minute.",
+    "free_off": "Free server off.",
     "set_language": "Language Sims speak...",
     "check": "Check connection",
     "how_key": "How to get a free key",
@@ -78,15 +83,18 @@ EN = {
     "checking": "Checking your AI keys, a few seconds...",
     "check_title": "Connection check",
 
-    "need_key_title": "Simulka needs a free key",
-    "need_key_text": ("Simulka uses Google's free AI. You need a free key once:\n\n"
-                      "1. On your computer, open aistudio.google.com/apikey\n"
-                      "2. Sign in with Google and click \"Create API key\"\n"
-                      "3. Copy the key, come back and click \"Enter key\"."),
-    "enter_key": "Enter key",
+    "need_key_title": "Simulka needs a free AI",
+    "need_key_text": ("Pick one (all free):\n\n"
+                      "Gemini key: the best choice. Get it at aistudio.google.com/apikey\n\n"
+                      "Z.ai key: if Gemini doesn't work in your country (Russia, Belarus). "
+                      "Get it at z.ai/manage-apikey/apikey-list\n\n"
+                      "Free server: no key at all, but only a few messages a minute."),
     "how_text": ("Gemini (main, free):\n  aistudio.google.com/apikey -> Create API key\n\n"
                  "Groq (backup when Gemini's daily limit runs out, free):\n"
                  "  console.groq.com/keys -> Create API Key\n\n"
+                 "Z.ai (free; works in Russia and Belarus):\n"
+                 "  z.ai -> sign up -> z.ai/manage-apikey/apikey-list -> Create a new API key\n\n"
+                 "No key at all: Simulka: Settings > Use the free server.\n\n"
                  "Keep your keys private, like passwords."),
 
     "error_title": "Simulka",
@@ -111,10 +119,12 @@ EN = {
     "err_model": "{name} doesn't know the model name in the settings",
     "err_limit": "{name} free limit reached for now",
     "err_busy": "{name} is overloaded right now (a problem on its servers, not your key). Try again in a minute",
-    "tip_groq": "Tip: add a free Groq key in Simulka: Settings. Then Simulka switches to Groq by itself when Gemini is busy.",
+    "tip_groq": ("Tip: add a free backup in Simulka: Settings (a Groq or Z.ai key, or the free server). "
+                 "Then Simulka switches to it by itself when Gemini is busy."),
+    "err_blocked": "{name} isn't available from your internet connection",
     "err_ollama": "Ollama isn't running on this PC",
     "err_other": "{name}: {detail}",
-    "err_no_key": "No AI key yet. Click your Sim > Simulka: Settings > Gemini key",
+    "err_no_key": "No AI chosen yet. Click your Sim > Simulka: Settings",
     "err_none": "No AI could answer. {problems}",
     "err_menu": "Couldn't open the menu. Details: Mods/Simulka/SimulkaData/errors.log",
     "err_textbox": "Couldn't open the text box. Details: Mods/Simulka/SimulkaData/errors.log",
@@ -182,6 +192,11 @@ RU = {
                           "Удалите папку Mods/SimChatter и перезапустите игру."),
     "set_gemini": "Ключ Gemini (бесплатный, основной)...",
     "set_groq": "Ключ Groq (бесплатный, запасной)...",
+    "set_zai": "Ключ Z.ai (бесплатный; для России и Беларуси)...",
+    "free_turn_on": "Бесплатный сервер без ключа",
+    "free_turn_off": "Отключить бесплатный сервер без ключа",
+    "free_on": "Бесплатный сервер включён: симы могут говорить без ключа. Он отвечает на несколько сообщений в минуту.",
+    "free_off": "Бесплатный сервер отключён.",
     "set_language": "Язык, на котором говорят симы...",
     "check": "Проверить подключение",
     "how_key": "Как получить бесплатный ключ",
@@ -195,15 +210,18 @@ RU = {
     "checking": "Проверяю ключи, несколько секунд...",
     "check_title": "Проверка подключения",
 
-    "need_key_title": "Для Simulka нужен бесплатный ключ",
-    "need_key_text": ("Simulka использует бесплатный ИИ от Google. Ключ нужен один раз:\n\n"
-                      "1. На компьютере откройте aistudio.google.com/apikey\n"
-                      "2. Войдите через Google и нажмите «Create API key»\n"
-                      "3. Скопируйте ключ, вернитесь и нажмите «Ввести ключ»."),
-    "enter_key": "Ввести ключ",
+    "need_key_title": "Для Simulka нужен бесплатный ИИ",
+    "need_key_text": ("Выберите один вариант (все бесплатные):\n\n"
+                      "Ключ Gemini: лучший вариант. Получить: aistudio.google.com/apikey\n\n"
+                      "Ключ Z.ai: если Gemini не работает в вашей стране (Россия, Беларусь). "
+                      "Получить: z.ai/manage-apikey/apikey-list\n\n"
+                      "Бесплатный сервер: совсем без ключа, но только несколько сообщений в минуту."),
     "how_text": ("Gemini (основной, бесплатно):\n  aistudio.google.com/apikey -> Create API key\n\n"
                  "Groq (запасной, когда закончится дневной лимит Gemini, бесплатно):\n"
                  "  console.groq.com/keys -> Create API Key\n\n"
+                 "Z.ai (бесплатно; работает в России и Беларуси):\n"
+                 "  z.ai -> регистрация -> z.ai/manage-apikey/apikey-list -> Create a new API key\n\n"
+                 "Совсем без ключа: Simulka: Настройки > Бесплатный сервер без ключа.\n\n"
                  "Никому не показывайте свои ключи — это как пароль."),
 
     "error_title": "Simulka",
@@ -229,10 +247,12 @@ RU = {
     "err_model": "{name} не знает модель, указанную в настройках",
     "err_limit": "Бесплатный лимит {name} пока исчерпан",
     "err_busy": "{name} сейчас перегружен (проблема на его серверах, а не с вашим ключом). Попробуйте через минуту",
-    "tip_groq": "Совет: добавьте бесплатный ключ Groq в Simulka: Настройки. Тогда Simulka сама переключится на Groq, когда Gemini перегружен.",
+    "tip_groq": ("Совет: добавьте бесплатный запасной вариант в Simulka: Настройки (ключ Groq или Z.ai, "
+                 "или бесплатный сервер). Тогда Simulka сама переключится на него, когда Gemini перегружен."),
+    "err_blocked": "{name} недоступен через ваше интернет-подключение",
     "err_ollama": "Ollama не запущена на этом компьютере",
     "err_other": "{name}: {detail}",
-    "err_no_key": "Ключа ИИ ещё нет. Нажмите на своего сима > Simulka: Настройки > Ключ Gemini",
+    "err_no_key": "ИИ ещё не выбран. Нажмите на своего сима > Simulka: Настройки",
     "err_none": "Ни один ИИ не ответил. {problems}",
     "err_menu": "Не удалось открыть меню. Подробности: Mods/Simulka/SimulkaData/errors.log",
     "err_textbox": "Не удалось открыть поле ввода. Подробности: Mods/Simulka/SimulkaData/errors.log",

@@ -91,6 +91,10 @@ def _http_json(url, payload, headers, timeout):
         raise ProviderError("bad answer from the AI service: %s" % e)
 
 
+ZAI_NAME = "Z.ai"
+FREE_NAME = "OVHcloud"
+
+
 def providers_from_settings(s):
     out = []
     if settings.key_looks_set(s.get("gemini_key")):
@@ -101,6 +105,17 @@ def providers_from_settings(s):
         out.append({"name": "Groq", "base_url": s["groq_url"], "api_key": s["groq_key"].strip(),
                     "model": s["groq_model"], "max_tokens": 800, "timeout": 30,
                     "extra_body": {"reasoning_effort": "low"}})
+    if settings.key_looks_set(s.get("zai_key")):
+        # GLM Flash models are free; thinking off keeps answers quick and inside max_tokens.
+        out.append({"name": ZAI_NAME, "base_url": s["zai_url"], "api_key": s["zai_key"].strip(),
+                    "model": s["zai_model"], "max_tokens": 800, "timeout": 60,
+                    "extra_body": {"thinking": {"type": "disabled"}}})
+    if settings.is_yes(s.get("use_free_server", "no")) and s.get("free_model"):
+        # No key: a few requests a minute per model and per player, so other models stand by.
+        backups = [m.strip() for m in (s.get("free_backup_models") or "").split(",") if m.strip()]
+        out.append({"name": FREE_NAME, "base_url": s["free_url"], "api_key": "",
+                    "model": s["free_model"], "fallback_models": backups, "max_tokens": 800,
+                    "timeout": 60, "extra_body": {"reasoning_effort": "low"}})
     if settings.is_yes(s.get("use_ollama", "yes")) and s.get("ollama_model"):
         out.append({"name": "Ollama", "base_url": s["ollama_url"], "api_key": "",
                     "model": s["ollama_model"], "max_tokens": 400, "timeout": 120,
@@ -216,11 +231,17 @@ def call_with_retries(prov, messages, json_mode=True, max_tokens=None, temperatu
             return call_provider(first, messages, json_mode, max_tokens, temperature)
         except ProviderError as e:
             last = e
+            if e.status == 429 and prov.get("fallback_models"):
+                break  # this model's per-minute limit: go straight to the next model
             if not is_busy(e):
                 raise
-    if not prov.get("busy_fallback_models"):
+    if prov.get("busy_fallback_models"):
+        backups = alternative_models(prov)
+    elif prov.get("fallback_models"):
+        backups = [prov["model"]] + list(prov["fallback_models"])
+    else:
         raise last
-    for model in alternative_models(prov):
+    for model in backups:
         if model == first["model"]:
             continue
         try:
@@ -237,6 +258,8 @@ def call_with_retries(prov, messages, json_mode=True, max_tokens=None, temperatu
 
 
 def friendly_error(name, e):
+    if e.status in (401, 403) and name == FREE_NAME:
+        return texts.t("err_blocked", name=name)
     if e.status in (400, 401, 403) and name != "Ollama":
         if e.status == 400 and "key" not in (e.body or "").lower():
             return texts.t("err_rejected", name=name)
@@ -322,7 +345,7 @@ class ProviderChain(object):
                 if not (prov.get("quiet_if_missing") and e.status is None and problems):
                     problems.append(self.last_error[name])
         message = texts.t("err_none", problems="; ".join(problems))
-        if not any(p["name"] == "Groq" for p in provs):
+        if not any(p["name"] in ("Groq", ZAI_NAME, FREE_NAME) for p in provs):
             message += "\n\n" + texts.t("tip_groq")
         raise ProviderError(message)
 

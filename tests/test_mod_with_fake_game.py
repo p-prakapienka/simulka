@@ -206,9 +206,13 @@ class PlayTests(unittest.TestCase):
             fh.write("gemini_key =\nuse_ollama = yes\ngemini_url = http://127.0.0.1:%d/gemini\n" % self.port)
         g.click(g.ALEX, g.MIA, "Simulka: Talk...")
         intro = g.SHOWN[-1]
-        self.assertEqual(intro.title_text(), "Simulka needs a free key")
+        self.assertEqual(intro.title_text(), "Simulka needs a free AI")
         self.assertIn("aistudio.google.com/apikey", intro.body_text())
-        intro.ok()  # "Enter key"
+        self.assertIn("Russia, Belarus", intro.body_text())
+        self.assertEqual(intro.button_labels(), ["Gemini key (free, main)...",
+                                                 "Z.ai key (free; for Russia and Belarus)...",
+                                                 "Use the free server without a key", "Close"])
+        intro.press("Gemini key (free, main)...")
         box = g.SHOWN[-1]
         self.assertIn("Paste your Gemini key", box.body_text())
         box.type_and_ok(" AIzaPASTED_KEY_123456 \n")
@@ -217,6 +221,28 @@ class PlayTests(unittest.TestCase):
         self.assertEqual(check.title_text(), "Connection check")
         self.assertIn("Gemini: works", check.body_text())
         self.assertEqual(fake_ai.CALLS[-1][0], "gemini")
+
+    def test_first_run_free_server_without_any_key(self):
+        with open(settings.path(), "w", encoding="utf-8") as fh:
+            fh.write("gemini_key =\nuse_ollama = no\nfree_url = http://127.0.0.1:%d/free\n" % self.port)
+        g.click(g.ALEX, g.MIA, "Simulka: Talk...")
+        g.SHOWN[-1].press("Use the free server without a key")
+        self.assertEqual(settings.load()["use_free_server"], "yes")
+        check = self.wait_for_dialog(len(g.SHOWN) + 1)
+        self.assertIn("OVHcloud: works", check.body_text())
+        g.click(g.ALEX, g.ALEX, "Simulka: Settings...")
+        menu = g.SHOWN[-1]
+        self.assertIn("OVHcloud", menu.body_text())
+        menu.press("Stop using the free server without a key")
+        self.assertEqual(settings.load()["use_free_server"], "no")
+
+    def test_zai_key_from_settings(self):
+        g.click(g.ALEX, g.ALEX, "Simulka: Settings...")
+        g.SHOWN[-1].press("Z.ai key (free; for Russia and Belarus)...")
+        box = g.SHOWN[-1]
+        self.assertIn("z.ai/manage-apikey/apikey-list", box.body_text())
+        box.type_and_ok("0123456789abcdef.ZAIKEY")
+        self.assertEqual(settings.load()["zai_key"], "0123456789abcdef.ZAIKEY")
 
     def test_bad_key_is_refused(self):
         g.click(g.ALEX, g.ALEX, "Simulka: Settings...")

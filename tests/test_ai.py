@@ -37,6 +37,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         fake_ai.BEHAVIOUR.clear()
         del fake_ai.CALLS[:]
+        del fake_ai.AUTH[:]
         self.tmp = tempfile.mkdtemp()
         core.set_mod_dir(self.tmp)
         ai.CHAIN.__init__()
@@ -169,7 +170,7 @@ class BusyTests(Base):
             ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
         msg = str(cm.exception)
         self.assertIn("Gemini is overloaded right now", msg)
-        self.assertIn("add a free Groq key", msg)
+        self.assertIn("add a free backup", msg)
 
     def test_busy_message_in_russian(self):
         settings.set_value("language", "Russian")
@@ -177,6 +178,56 @@ class BusyTests(Base):
         self.assertEqual(ai.friendly_error("Gemini", e),
                          "Gemini сейчас перегружен (проблема на его серверах, а не с вашим ключом). "
                          "Попробуйте через минуту")
+
+
+class FreeOptionsTests(Base):
+    """Z.ai (a free key that works in Russia and Belarus) and the free server with no key."""
+
+    FREE = ("use_free_server = yes\nfree_model = big-model\n"
+            "free_backup_models = small-model, tiny-model\n")
+
+    def posts(self, name):
+        return [c[1]["model"] for c in fake_ai.CALLS if c[0] == name and "model" in c[1]]
+
+    def test_order_with_every_option(self):
+        self.write_settings(extra="zai_key = zai_FAKEKEY_0123456789\n" + self.FREE)
+        self.assertEqual([p["name"] for p in self.provs()], ["Gemini", "Groq", "Z.ai", "OVHcloud", "Ollama"])
+
+    def test_zai_key_alone_works_with_thinking_off(self):
+        self.write_settings(gemini="", groq="", ollama="no", extra="zai_key = zai_FAKEKEY_0123456789\n")
+        text, used = ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
+        self.assertEqual(used, "Z.ai")
+        body = fake_ai.CALLS[-1][1]
+        self.assertEqual(body["model"], "glm-4.7-flash")
+        self.assertEqual(body["thinking"], {"type": "disabled"})
+        self.assertEqual(fake_ai.AUTH[-1], ("zai", "Bearer zai_FAKEKEY_0123456789"))
+
+    def test_free_server_needs_no_key(self):
+        self.write_settings(gemini="", groq="", ollama="no", extra=self.FREE)
+        _, used = ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
+        self.assertEqual(used, "OVHcloud")
+        self.assertEqual(fake_ai.AUTH[-1], ("free", None))
+
+    def test_free_server_off_by_default(self):
+        self.write_settings(gemini="", groq="", ollama="no")
+        self.assertEqual(self.provs(), [])
+
+    def test_free_model_over_its_limit_moves_to_the_next_model(self):
+        self.write_settings(gemini="", groq="", ollama="no", extra=self.FREE)
+        fake_ai.BEHAVIOUR["free"] = "429:big-model"
+        _, used = ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
+        self.assertEqual(used, "OVHcloud")
+        self.assertEqual(self.posts("free"), ["big-model", "small-model"])   # no waiting on the limit
+        del fake_ai.CALLS[:]
+        ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
+        self.assertEqual(self.posts("free"), ["small-model"])                # remembered for a while
+
+    def test_blocked_free_server_says_so(self):
+        self.write_settings(gemini="", groq="", ollama="no", extra=self.FREE)
+        fake_ai.BEHAVIOUR["free"] = "403"
+        with self.assertRaises(ai.ProviderError) as cm:
+            ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
+        self.assertIn("OVHcloud isn't available from your internet connection", str(cm.exception))
 
 
 class ChatTests(Base):

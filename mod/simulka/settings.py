@@ -9,15 +9,22 @@ FILE_NAME = "Simulka_Settings.txt"
 DEFAULTS = {
     "gemini_key": "",
     "groq_key": "",
+    "zai_key": "",
+    "use_free_server": "no",
     "language": "English",
     "use_ollama": "yes",
     "gemini_model": "gemini-3.1-flash-lite",
     "groq_model": "openai/gpt-oss-20b",
     "ollama_model": "gemma4:e4b",
+    "zai_model": "glm-4.7-flash",
+    "free_model": "gpt-oss-120b",
+    "free_backup_models": "Mistral-Small-3.2-24B-Instruct-2506, gpt-oss-20b",
     # Advanced; normally not in the file.
     "gemini_url": "https://generativelanguage.googleapis.com/v1beta/openai",
     "groq_url": "https://api.groq.com/openai/v1",
     "ollama_url": "http://localhost:11434/v1",
+    "zai_url": "https://api.z.ai/api/paas/v4",
+    "free_url": "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
     "memory_lines": "30",
 }
 
@@ -30,13 +37,21 @@ TEMPLATE = """# ================================================================
 #  Keep this file private: your keys are like passwords.
 # ================================================================
 
-# Google Gemini key (free, required). Get it here:
+# Google Gemini key (free, main). Get it here:
 #   https://aistudio.google.com/apikey
 gemini_key = {gemini_key}
 
 # Groq key (free, optional backup when Gemini's daily limit runs out):
 #   https://console.groq.com/keys
 groq_key = {groq_key}
+
+# Z.ai key (free; works where Gemini doesn't, e.g. Russia and Belarus):
+#   https://z.ai/manage-apikey/apikey-list
+zai_key = {zai_key}
+
+# Free server without any key (OVHcloud, Europe; a few messages a minute).
+# yes = use it, no = don't
+use_free_server = {use_free_server}
 
 # Language your Sims speak, e.g. English, Russian, Polish, Spanish
 language = {language}
@@ -49,6 +64,8 @@ ollama_model = {ollama_model}
 # Advanced: AI model names. Leave these alone unless the guide says otherwise.
 gemini_model = {gemini_model}
 groq_model = {groq_model}
+zai_model = {zai_model}
+free_model = {free_model}
 """
 
 

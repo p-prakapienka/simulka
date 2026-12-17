@@ -8,13 +8,16 @@ from simulka.texts import t
 
 GEMINI_URL = "aistudio.google.com/apikey"
 GROQ_URL = "console.groq.com/keys"
+ZAI_URL = "z.ai/manage-apikey/apikey-list"
+KEY_PAGES = {"gemini": ("Gemini", GEMINI_URL), "groq": ("Groq", GROQ_URL), "zai": ("Z.ai", ZAI_URL)}
 STYLES = ["joke", "flirt", "compliment", "deep", "gossip", "comfort", "argue", "ask"]
 
 
 def has_ai():
-    """A Gemini or Groq key is set. (Ollama only ever backs them up.)"""
+    """A key is set or the free server is on. (Ollama only ever backs them up.)"""
     s = settings.load()
-    return settings.key_looks_set(s.get("gemini_key")) or settings.key_looks_set(s.get("groq_key"))
+    return (any(settings.key_looks_set(s.get(k + "_key")) for k in KEY_PAGES)
+            or settings.is_yes(s.get("use_free_server", "no")))
 
 
 def _names(actor_info, target_info):
@@ -175,6 +178,9 @@ def start_settings(actor_info=None):
     game.show_choices(t("settings_title"), t("settings_text", order=order, language=s.get("language"), version=version.label()),
                       [(t("set_gemini"), lambda: ask_key("gemini")),
                        (t("set_groq"), lambda: ask_key("groq")),
+                       (t("set_zai"), lambda: ask_key("zai")),
+                       (t("free_turn_off") if settings.is_yes(s.get("use_free_server", "no"))
+                        else t("free_turn_on"), toggle_free_server),
                        (t("set_language"), ask_language),
                        (t("check"), check_connection),
                        (t("how_key"), lambda: game.show_ok("Simulka", t("how_text"), ok=t("ok")))],
@@ -182,12 +188,24 @@ def start_settings(actor_info=None):
 
 
 def need_key(actor_info=None):
-    game.show_ok_cancel(t("need_key_title"), t("need_key_text"), t("enter_key"), t("close"),
-                        on_ok=lambda: ask_key("gemini"))
+    game.show_choices(t("need_key_title"), t("need_key_text"),
+                      [(t("set_gemini"), lambda: ask_key("gemini")),
+                       (t("set_zai"), lambda: ask_key("zai")),
+                       (t("free_turn_on"), toggle_free_server)],
+                      cancel=t("close"))
+
+
+def toggle_free_server():
+    on = not settings.is_yes(settings.load().get("use_free_server", "no"))
+    settings.set_value("use_free_server", "yes" if on else "no")
+    ai.CHAIN.cooldown_until.clear()
+    game.notify("Simulka", t("free_on") if on else t("free_off"))
+    if on:
+        check_connection()
 
 
 def ask_key(which):
-    name, url = ("Gemini", GEMINI_URL) if which == "gemini" else ("Groq", GROQ_URL)
+    name, url = KEY_PAGES[which]
 
     def save(text):
         key = "".join(text.split()).strip('"\'')

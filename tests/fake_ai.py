@@ -4,13 +4,15 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # behaviour per provider path: "ok", "429day", "500", "401", "400json", "plain",
-# "503" (always overloaded), "503main" (only the default Gemini model is overloaded)
+# "503" (always overloaded), "503main" (only the default Gemini model is overloaded),
+# "429:<model>" (that model is over its per-minute limit), "403" (blocked from here)
 MAIN_MODEL = "gemini-3.1-flash-lite"
 MODELS = ["models/gemini-3.1-flash-lite", "models/gemini-2.5-flash", "models/gemini-3.5-flash-preview",
           "models/gemini-2.5-flash-preview-tts", "models/gemini-2.5-flash-image", "models/gemini-flash-latest",
           "models/text-embedding-004", "models/gemini-2.5-pro"]
 BEHAVIOUR = {}
 CALLS = []
+AUTH = []          # (provider path, Authorization header or None)
 
 
 class FakeAI(BaseHTTPRequestHandler):
@@ -28,7 +30,12 @@ class FakeAI(BaseHTTPRequestHandler):
         name = self.path.strip("/").split("/")[0]
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         CALLS.append((name, body))
+        AUTH.append((name, self.headers.get("Authorization")))
         mode = BEHAVIOUR.get(name, "ok")
+        if mode.startswith("429:") and body.get("model") == mode[4:]:
+            return self._send(429, {"message": "API rate limit exceeded"})
+        if mode == "403":
+            return self._send(403, {"message": "Forbidden"})
         if mode == "429day":
             return self._send(429, {"error": {"message": "Quota exceeded: requests per day"}})
         if mode == "500":
@@ -88,5 +95,6 @@ def settings_text(port, gemini="AIzaFAKEKEY_0123456789", groq="gsk_FAKEKEY_01234
     base = "http://127.0.0.1:%d" % port
     return (
         "gemini_key = %s\ngroq_key = %s\nlanguage = English\nuse_ollama = %s\n"
-        "gemini_url = %s/gemini\ngroq_url = %s/groq\nollama_url = %s/ollama\n%s"
-    ) % (gemini, groq, ollama, base, base, base, extra)
+        "gemini_url = %s/gemini\ngroq_url = %s/groq\nollama_url = %s/ollama\n"
+        "zai_url = %s/zai\nfree_url = %s/free\n%s"
+    ) % (gemini, groq, ollama, base, base, base, base, base, extra)

@@ -3,7 +3,9 @@
 Formerly called SimChatter.
 
 Self-contained Sims 4 script mod: AI conversations using the player's own free
-keys. Gemini first, Groq when Gemini's quota runs out, local Ollama last.
+keys. Order: Gemini, Groq, Z.ai (free GLM Flash; for Russia and Belarus, where Gemini
+isn't available), the keyless OVHcloud AI Endpoints free tier (off unless the player turns
+it on; 2 requests a minute per model, so it rotates through backup models), local Ollama last.
 Nothing to install besides the mod. Player instructions: `docs/INSTALL_EN.md`,
 `docs/INSTALL_RU.md` (built into HTML in the download).
 
