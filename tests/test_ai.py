@@ -3,6 +3,7 @@
 Run:  python -m unittest discover -s tests -v
 """
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -47,7 +48,7 @@ class Base(unittest.TestCase):
         self.write_settings()
 
     def write_settings(self, **kw):
-        with open(os.path.join(self.tmp, settings.FILE_NAME), "w", encoding="utf-8") as fh:
+        with open(settings.path(), "w", encoding="utf-8") as fh:
             fh.write(fake_ai.settings_text(self.port, **kw))
 
     def provs(self):
@@ -303,6 +304,85 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(len(got), 3)
         finally:
             worker.THREADS_WORK[0] = True
+
+
+class DataOutsideModsTests(unittest.TestCase):
+    """Keys and memories live in The Sims 4/SimulkaData, so deleting or replacing the mod
+    folder (as players do to update) can't erase them."""
+
+    def setUp(self):
+        self.game = os.path.join(tempfile.mkdtemp(), "The Sims 4")
+        self.mods = os.path.join(self.game, "Mods")
+        self.mod = os.path.join(self.mods, "Simulka")
+        self.data = os.path.join(self.game, "SimulkaData")
+        os.makedirs(self.mod)
+
+    def old_install(self, key="AIzaOLD_KEY_1234567890"):
+        """What 0.12 and older left inside the mod folder."""
+        with open(os.path.join(self.mod, "Simulka_Settings.txt"), "w") as fh:
+            fh.write("gemini_key = %s\nlanguage = Russian\n" % key)
+        mem = os.path.join(self.mod, "SimulkaData", "memory", "save_7")
+        os.makedirs(mem)
+        with open(os.path.join(mem, "pair_1_2.json"), "w") as fh:
+            fh.write('{"log": [{"who": "Mia", "text": "hi"}]}')
+
+    def test_new_install_keeps_data_next_to_the_saves(self):
+        core.set_mod_dir(self.mod)
+        settings.set_value("gemini_key", "AIzaNEW_KEY_1234567890")
+        self.assertEqual(core.data_dir(), self.data)
+        self.assertTrue(os.path.exists(os.path.join(self.data, "Simulka_Settings.txt")))
+        self.assertEqual(os.listdir(self.mod), [])                 # nothing of the player's in Mods
+        self.assertFalse(migrate.take_notice(core.MOVED_MARKER))  # nothing was moved
+
+    def test_update_moves_keys_and_memories_out_of_the_mod_folder(self):
+        self.old_install()
+        core.set_mod_dir(self.mod)
+        s = settings.load()
+        self.assertEqual((s["gemini_key"], s["language"]), ("AIzaOLD_KEY_1234567890", "Russian"))
+        self.assertEqual(ai.get_pair("7", "2", "1")["log"], [{"who": "Mia", "text": "hi"}])
+        self.assertEqual(os.listdir(self.mod), [])                 # moved, not copied
+        self.assertTrue(os.path.exists(os.path.join(self.data, "memory", "save_7", "pair_1_2.json")))
+        self.assertTrue(migrate.take_notice(core.MOVED_MARKER))   # the player is told once
+        self.assertFalse(migrate.take_notice(core.MOVED_MARKER))
+
+    def test_deleting_the_mod_folder_keeps_keys_and_memories(self):
+        self.old_install()
+        core.set_mod_dir(self.mod)
+        settings.load()
+        shutil.rmtree(self.mod)                    # the player deletes the old version
+        os.makedirs(self.mod)                      # and copies the new one in
+        core.set_mod_dir(self.mod)
+        self.assertEqual(settings.load()["gemini_key"], "AIzaOLD_KEY_1234567890")
+        self.assertEqual(ai.get_pair("7", "2", "1")["log"], [{"who": "Mia", "text": "hi"}])
+
+    def test_settings_written_again_by_an_older_version_are_set_aside(self):
+        self.old_install()
+        core.set_mod_dir(self.mod)
+        settings.load()
+        self.old_install(key="AIzaSTRAY_KEY_1234567890")       # an old version ran once more
+        core.set_mod_dir(self.mod)
+        self.assertEqual(settings.load()["gemini_key"], "AIzaOLD_KEY_1234567890")
+        self.assertFalse(os.path.exists(os.path.join(self.mod, "Simulka_Settings.txt")))
+        self.assertTrue(os.path.exists(os.path.join(self.mod, "Simulka_Settings (old copy, not used).txt")))
+
+    def test_script_directly_in_mods(self):
+        core.set_mod_dir(self.mods)
+        self.assertEqual(core.data_dir(), self.data)
+
+    def test_no_mods_folder_falls_back_to_the_mod_folder(self):
+        elsewhere = tempfile.mkdtemp()
+        core.set_mod_dir(elsewhere)
+        self.assertEqual(core.data_dir(), os.path.join(elsewhere, "SimulkaData"))
+
+    def test_simchatter_keys_go_to_the_new_place(self):
+        old = os.path.join(self.mods, "SimChatter")
+        os.makedirs(old)
+        with open(os.path.join(old, "SimChatter_Settings.txt"), "w") as fh:
+            fh.write("gemini_key = AIzaOLD_KEY_1234567890\n")
+        core.set_mod_dir(self.mod)
+        self.assertTrue(migrate.run())
+        self.assertEqual(settings.load()["gemini_key"], "AIzaOLD_KEY_1234567890")
+        self.assertTrue(os.path.exists(os.path.join(self.data, "Simulka_Settings.txt")))
 
 
 class MigrationTests(unittest.TestCase):

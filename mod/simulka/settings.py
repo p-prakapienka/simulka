@@ -70,7 +70,8 @@ free_model = {free_model}
 
 
 def path():
-    return os.path.join(core.mod_dir(), FILE_NAME)
+    """Documents/Electronic Arts/The Sims 4/SimulkaData/Simulka_Settings.txt (see core.data_dir)."""
+    return os.path.join(core.data_dir(), FILE_NAME)
 
 
 def parse(text):

@@ -355,7 +355,7 @@ CHAIN = ProviderChain()
 
 
 # --------------------------------------------------------------------------
-# Memory (plain JSON files in Mods/Simulka/SimulkaData/memory)
+# Memory (plain JSON files in The Sims 4/SimulkaData/memory, see core.data_dir)
 # --------------------------------------------------------------------------
 
 def _write_json(path, data):

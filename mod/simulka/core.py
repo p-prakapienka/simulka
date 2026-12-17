@@ -1,9 +1,15 @@
 # Simulka: paths, error log, and name matching. No game imports here.
 # Python 3.7 compatible (The Sims 4's Python).
 import os
+import shutil
 import time
 
 _mod_dir = None
+_data_dir = {}
+
+DATA_FOLDER = "SimulkaData"
+SETTINGS_FILE = "Simulka_Settings.txt"
+MOVED_MARKER = "moved_out_of_mods.txt"
 
 
 def find_mod_dir(start=None):
@@ -31,13 +37,104 @@ def mod_dir():
 def set_mod_dir(path):
     global _mod_dir
     _mod_dir = path
+    _data_dir.clear()
+
+
+def find_user_dir(start):
+    """The game's own folder (Documents/Electronic Arts/The Sims 4): the one that holds Mods.
+    Script mods load at most one folder inside Mods, so look at most two levels up."""
+    probe = os.path.abspath(start)
+    for _ in range(3):
+        if os.path.basename(probe).lower() == "mods":
+            parent = os.path.dirname(probe)
+            return parent if parent != probe else None
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            break
+        probe = parent
+    return None
+
+
+def legacy_data_dir():
+    """Where versions up to 0.12 kept the data: inside the mod's own folder."""
+    return os.path.join(mod_dir(), DATA_FOLDER)
 
 
 def data_dir():
-    d = os.path.join(mod_dir(), "SimulkaData")
+    """The player's keys, settings and Sims' memories.
+
+    They live next to the game's saves (Documents/Electronic Arts/The Sims 4/SimulkaData),
+    outside Mods, so deleting or replacing the mod's folder to update it can't erase them.
+    Falls back to the mod's own folder when the game folder can't be found or written."""
+    here = mod_dir()
+    d = _data_dir.get(here)
+    if d:
+        if not os.path.isdir(d):
+            os.makedirs(d)
+        return d
+    legacy = legacy_data_dir()
+    user = find_user_dir(here)
+    d = legacy
+    if user:
+        candidate = os.path.join(user, DATA_FOLDER)
+        try:
+            if not os.path.isdir(candidate):
+                os.makedirs(candidate)
+            d = candidate
+        except OSError:
+            d = legacy
     if not os.path.isdir(d):
         os.makedirs(d)
+    _data_dir[here] = d
+    if d != legacy:
+        try:
+            _move_out_of_mods(here, legacy, d)
+        except Exception as e:
+            log_error("could not move the data out of the mod folder: %r" % (e,))
     return d
+
+
+def _move_tree(src, dst):
+    """Move every file from src into dst. A file dst already has is kept, and the older
+    copy stays where it was. Returns how many files were moved."""
+    moved = 0
+    for root, _, files in os.walk(src):
+        rel = os.path.relpath(root, src)
+        target = dst if rel == "." else os.path.join(dst, rel)
+        for name in files:
+            to = os.path.join(target, name)
+            if os.path.exists(to):
+                continue
+            if not os.path.isdir(target):
+                os.makedirs(target)
+            shutil.move(os.path.join(root, name), to)
+            moved += 1
+    # remove the folders that are now empty, deepest first
+    for root, dirs, files in os.walk(src, topdown=False):
+        if not os.listdir(root):
+            os.rmdir(root)
+    return moved
+
+
+def _move_out_of_mods(here, legacy, new):
+    """Bring the settings file and SimulkaData over from the mod folder (0.12 and older)."""
+    moved = 0
+    old_settings = os.path.join(here, SETTINGS_FILE)
+    new_settings = os.path.join(new, SETTINGS_FILE)
+    if os.path.isfile(old_settings):
+        if not os.path.exists(new_settings):
+            shutil.move(old_settings, new_settings)
+            moved += 1
+        else:
+            # An older version wrote here again; the moved settings win. Rename the stray copy
+            # so nobody edits a file the mod no longer reads.
+            os.replace(old_settings, os.path.join(here, "Simulka_Settings (old copy, not used).txt"))
+    if os.path.isdir(legacy):
+        moved += _move_tree(legacy, new)
+    if moved:
+        with open(os.path.join(new, MOVED_MARKER), "w", encoding="utf-8") as fh:
+            fh.write("Settings and memories were moved here from %s\n" % here)
+        log_error("moved %d files from the mod folder to %s" % (moved, new))
 
 
 def log_error(text):

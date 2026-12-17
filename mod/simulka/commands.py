@@ -115,6 +115,7 @@ def chat_status(_connection=None):
     from simulka import version
     output("Simulka AI version: " + version.label())
     output("Simulka AI folder: " + core.mod_dir())
+    output("Keys and memories: " + core.data_dir())
     output("Internet from the game: %s | secure connections: %s%s | background: %s" % (
         caps["web"], caps["secure"], " (%s)" % caps["secure_method"] if caps.get("secure_method") else "",
         caps["background"]))

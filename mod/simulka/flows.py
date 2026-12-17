@@ -258,6 +258,8 @@ def announce_version():
         from simulka import migrate
         if migrate.take_notice():
             game.notify(t("name"), t("migrated"))
+        if migrate.take_notice(core.MOVED_MARKER):
+            game.notify(t("name"), t("moved_data"))
         if migrate.old_mod_still_installed():
             game.notify(t("name"), t("old_mod_installed"))
     except Exception as e:

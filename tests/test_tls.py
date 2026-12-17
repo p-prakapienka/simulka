@@ -241,7 +241,7 @@ class OwnTLSAgainstOpenSSL(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         core.set_mod_dir(tmp)
         port = srv.server_address[1]
-        with open(os.path.join(tmp, settings.FILE_NAME), "w") as fh:
+        with open(settings.path(), "w") as fh:
             fh.write(fake_ai.settings_text(port, ollama="no", groq="").replace("http://127.0.0.1", "https://localhost"))
         web.FORCE_OWN_TLS[0] = True
         web.ROOTS_PEM_OVERRIDE[0] = open(self.p("roots.pem")).read()

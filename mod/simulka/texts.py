@@ -61,6 +61,9 @@ EN = {
     "settings_text": "AI order: {order}\nLanguage: {language}\n\nSimulka AI version {version}",
     "loaded": "Simulka AI {version} is ready. Click a Sim to chat.",
     "migrated": "Simulka AI (formerly SimChatter) brought over your AI keys and your Sims' memories.",
+    "moved_data": ("Simulka AI moved your keys and your Sims' memories to "
+                   "Documents > Electronic Arts > The Sims 4 > SimulkaData. "
+                   "Now updating or deleting the mod's folder can't erase them."),
     "old_mod_installed": ("The old SimChatter mod is still in your Mods folder, so its menus may show up too. "
                           "Please delete the Mods/SimChatter folder and restart the game."),
     "set_gemini": "Gemini key (free, main)...",
@@ -127,8 +130,8 @@ EN = {
     "err_other": "{name}: {detail}",
     "err_no_key": "No AI chosen yet. Click your Sim > Simulka AI: Settings",
     "err_none": "No AI could answer. {problems}",
-    "err_menu": "Couldn't open the menu. Details: Mods/Simulka/SimulkaData/errors.log",
-    "err_textbox": "Couldn't open the text box. Details: Mods/Simulka/SimulkaData/errors.log",
+    "err_menu": "Couldn't open the menu. Details: The Sims 4/SimulkaData/errors.log",
+    "err_textbox": "Couldn't open the text box. Details: The Sims 4/SimulkaData/errors.log",
 }
 
 RU = {
@@ -189,6 +192,9 @@ RU = {
     "settings_text": "Порядок ИИ: {order}\nЯзык: {language}\n\nВерсия Симульки AI: {version}",
     "loaded": "Симулька AI {version} готова. Нажмите на сима, чтобы поговорить.",
     "migrated": "Симулька AI (бывший SimChatter) перенесла ваши ключи ИИ и память симов.",
+    "moved_data": ("Симулька AI перенесла ваши ключи и память симов в папку "
+                   "Документы > Electronic Arts > The Sims 4 > SimulkaData. "
+                   "Теперь обновление или удаление папки мода их не сотрёт."),
     "old_mod_installed": ("Старый мод SimChatter всё ещё лежит в папке Mods, поэтому его пункты меню тоже могут появляться. "
                           "Удалите папку Mods/SimChatter и перезапустите игру."),
     "set_gemini": "Ключ Gemini (бесплатный, основной)...",
@@ -256,8 +262,8 @@ RU = {
     "err_other": "{name}: {detail}",
     "err_no_key": "ИИ ещё не выбран. Нажмите на своего сима > Симулька AI: Настройки",
     "err_none": "Ни один ИИ не ответил. {problems}",
-    "err_menu": "Не удалось открыть меню. Подробности: Mods/Simulka/SimulkaData/errors.log",
-    "err_textbox": "Не удалось открыть поле ввода. Подробности: Mods/Simulka/SimulkaData/errors.log",
+    "err_menu": "Не удалось открыть меню. Подробности: The Sims 4/SimulkaData/errors.log",
+    "err_textbox": "Не удалось открыть поле ввода. Подробности: The Sims 4/SimulkaData/errors.log",
 }
 
 

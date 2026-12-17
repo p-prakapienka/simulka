@@ -405,7 +405,7 @@ class PlayTests(unittest.TestCase):
             self.assertIn("[v%s] test line" % version.VERSION, fh.read())
 
     def test_settings_file_created_on_load(self):
-        self.assertTrue(os.path.exists(os.path.join(MOD_DIR, "Simulka_Settings.txt")))
+        self.assertTrue(os.path.exists(os.path.join(core.data_dir(), "Simulka_Settings.txt")))
 
 
 if __name__ == "__main__":

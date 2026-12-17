@@ -46,7 +46,7 @@ def _merge(src, dst):
 
 def run():
     """Returns True if something was brought over from SimChatter."""
-    new_settings = os.path.join(core.mod_dir(), NEW_SETTINGS)
+    new_settings = os.path.join(core.data_dir(), NEW_SETTINGS)
     old_settings = os.path.join(old_dir(), OLD_SETTINGS)
     if os.path.exists(new_settings) or not os.path.exists(old_settings):
         return False
@@ -60,9 +60,9 @@ def run():
     return True
 
 
-def take_notice():
+def take_notice(marker_name=MARKER):
     """True once after a move, so the player is told about it."""
-    marker = os.path.join(core.data_dir(), MARKER)
+    marker = os.path.join(core.data_dir(), marker_name)
     flag = marker + ".shown"
     if os.path.exists(marker) and not os.path.exists(flag):
         with open(flag, "w", encoding="utf-8") as fh:
