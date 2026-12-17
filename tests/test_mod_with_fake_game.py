@@ -64,12 +64,13 @@ class PlayTests(unittest.TestCase):
     def test_menu_on_other_sim_keeps_game_options(self):
         labels = g.menu_labels(g.ALEX, g.MIA)
         self.assertEqual(labels, ["Simulka AI: Talk...", "Simulka AI: Quick Chat...",
-                                  "Simulka AI: Memory & Notes..."])
+                                  "Simulka AI: Memory & Notes...", "Simulka AI: Notes"])
         affs = g.pie_menu(g.ALEX, g.MIA)
         self.assertIn(g.VanillaSocial, affs)  # the game's own options are still there
 
     def test_menu_on_self_has_notes_and_settings(self):
-        self.assertEqual(g.menu_labels(g.ALEX, g.ALEX), ["Simulka AI: Memory & Notes...", "Simulka AI: Settings..."])
+        self.assertEqual(g.menu_labels(g.ALEX, g.ALEX), ["Simulka AI: Memory & Notes...", "Simulka AI: Notes",
+                                                         "Simulka AI: Settings..."])
 
     def test_notes_on_your_own_sim_and_shown_everywhere(self):
         ai.clear_notes("7", "world")
@@ -92,6 +93,71 @@ class PlayTests(unittest.TestCase):
         g.SHOWN[-1].ok()                        # confirm
         self.assertIn("No notes about Alex yet.", g.SHOWN[-1].body_text())
         self.assertEqual(ai.get_notes("7")["sims"].get("1"), None)
+
+    # ------------------------------------------------------------ SIM-018
+    def notification(self, dialog):
+        from ui.ui_dialog_notification import UiDialogNotification
+        self.assertIsInstance(dialog, UiDialogNotification)   # the blue window, top right
+        return dialog.title_text(), dialog.body_text()
+
+    def test_notes_shown_in_the_blue_window(self):
+        """SIM-018: one click shows a Sim's notes on the notification wall, with their portrait."""
+        ai.clear_notes("7", "world")
+        ai.clear_notes("7", "2")
+        ai.add_note("7", "2", "secretly loves jazz")
+        ai.add_note("7", "2", "owes Alex 20 simoleons")
+        ai.add_note("7", "world", "It always rains")
+        before = len(g.SHOWN)
+        g.click(g.ALEX, g.MIA, "Simulka AI: Notes")
+        shown = g.SHOWN[before:]
+        self.assertEqual(len(shown), 2)
+        self.assertEqual(self.notification(shown[0]),
+                         ("Notes about Mia", "- secretly loves jazz\n- owes Alex 20 simoleons"))
+        self.assertEqual(shown[0].icon, ("icon", g.MIA.sim))   # Mia's portrait
+        self.assertEqual(self.notification(shown[1]), ("Story notes for this save", "- It always rains"))
+        ai.clear_notes("7", "world")
+        ai.clear_notes("7", "2")
+
+    def test_notes_window_when_there_are_none(self):
+        ai.clear_notes("7", "world")
+        ai.clear_notes("7", "1")
+        before = len(g.SHOWN)
+        g.click(g.ALEX, g.ALEX, "Simulka AI: Notes")      # works on your own Sim too
+        shown = g.SHOWN[before:]
+        self.assertEqual(len(shown), 1)
+        title, text = self.notification(shown[0])
+        self.assertEqual(title, "Notes about Alex")
+        self.assertIn("No notes about Alex yet.", text)
+        self.assertIn("Simulka AI: Memory & Notes...", text)
+
+    def test_long_notes_are_split_over_several_messages(self):
+        ai.clear_notes("7", "world")
+        ai.clear_notes("7", "2")
+        long_notes = ["note %d %s" % (i, "x" * 200) for i in range(9)]
+        for text in long_notes:
+            ai.add_note("7", "2", text)
+        before = len(g.SHOWN)
+        g.click(g.ALEX, g.MIA, "Simulka AI: Notes")
+        shown = g.SHOWN[before:]
+        self.assertGreater(len(shown), 1)
+        titles = [d.title_text() for d in shown]
+        self.assertEqual(titles[0], "Notes about Mia (1/%d)" % len(shown))
+        joined = "\n".join(d.body_text() for d in shown)
+        self.assertEqual(joined, "\n".join("- " + x for x in ai.get_notes("7")["sims"]["2"]))  # nothing lost
+        for d in shown:
+            self.assertLessEqual(len(d.body_text()), 900)
+        ai.clear_notes("7", "2")
+
+    def test_notes_window_in_russian(self):
+        settings.set_value("language", "Russian")
+        ai.clear_notes("7", "world")
+        ai.clear_notes("7", "2")
+        ai.add_note("7", "2", "тайно любит джаз")
+        self.assertIn("Симулька AI: Заметки", g.menu_labels(g.ALEX, g.MIA))
+        before = len(g.SHOWN)
+        g.click(g.ALEX, g.MIA, "Симулька AI: Заметки")
+        self.assertEqual(self.notification(g.SHOWN[before]), ("Заметки: Mia", "- тайно любит джаз"))
+        ai.clear_notes("7", "2")
 
     def test_not_offered_to_autonomy_or_pets_or_objects(self):
         self.assertEqual(g.menu_labels(g.ALEX, g.MIA, source=g.InteractionSource.AUTONOMY), [])

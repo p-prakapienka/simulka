@@ -93,6 +93,14 @@ def _build_classes():
         def simulka_open(self, actor_info, target_info):
             flows.start_memory(actor_info, target_info)
 
+    class SimulkaNotes(SimulkaInteraction):
+        guid64 = 0x53696D756C6B6105
+        MENU_KEY = "menu_notes"
+        ON_SELF = None   # SIM-018: read the notes in the blue window, on any Sim
+
+        def simulka_open(self, actor_info, target_info):
+            flows.show_notes(actor_info, target_info)
+
     class SimulkaSettings(SimulkaInteraction):
         guid64 = 0x53696D756C6B6104
         MENU_KEY = "menu_settings"
@@ -102,7 +110,7 @@ def _build_classes():
         def simulka_open(self, actor_info, target_info):
             flows.start_settings(actor_info)
 
-    _classes.extend([SimulkaTalk, SimulkaQuick, SimulkaMemory, SimulkaSettings])
+    _classes.extend([SimulkaTalk, SimulkaQuick, SimulkaMemory, SimulkaNotes, SimulkaSettings])
     return _classes
 
 

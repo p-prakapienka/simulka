@@ -118,6 +118,41 @@ def _notes_text(notes, n):
     return "\n\n".join(parts)
 
 
+NOTES_PER_MESSAGE = 900   # characters; longer lists go out as several messages
+
+
+def _note_messages(title, items):
+    """Split a list of notes into (title, text) messages that each fit the notification."""
+    chunks, current = [], []
+    for item in items:
+        line = "- " + item
+        if current and len("\n".join(current + [line])) > NOTES_PER_MESSAGE:
+            chunks.append(current)
+            current = []
+        current.append(line)
+    if current:
+        chunks.append(current)
+    total = len(chunks)
+    return [(title if total == 1 else t("part", title=title, n=i + 1, total=total), "\n".join(lines))
+            for i, lines in enumerate(chunks)]
+
+
+def show_notes(actor_info, target_info):
+    """SIM-018: show a Sim's notes in the blue window at the top right (the notification wall),
+    with the Sim's portrait, so the player can read them without opening a menu."""
+    n = _names(actor_info, target_info)
+    all_notes = ai.get_notes(game.save_id())
+    sim_notes = all_notes.get("sims", {}).get(str(target_info.sim_id), [])
+    world = all_notes.get("world", [])
+    if sim_notes:
+        for title, text in _note_messages(t("notes_title", **n), sim_notes):
+            game.notify(title, text, sim_info=target_info)
+    else:
+        game.notify(t("notes_title", **n), t("no_notes_hint", **n), sim_info=target_info)
+    for title, text in _note_messages(t("world_notes_title"), world):
+        game.notify(title, text)
+
+
 def start_memory(actor_info, target_info):
     """Memory & Notes: on another Sim (notes + your shared conversation) or on your own Sim (notes)."""
     n = _names(actor_info, target_info)
