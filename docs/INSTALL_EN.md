@@ -11,8 +11,6 @@ Simulka AI lets your Sims really talk. You type what your Sim says, and the othe
 
 It's **free**: it uses Google's free AI with your own free key. Setting it up takes about **5 minutes**, once.
 
-> **Updating from version 0.12 or older?** Don't delete the old `Simulka` folder this time! Follow [Updating to a new version](#update): those versions keep your keys and everything your Sims remember inside that folder.
-
 ---
 
 ## Step 1. Copy the mod into your Mods folder
@@ -143,17 +141,8 @@ The mod and your own data are kept in two different places:
 
 1. Quit the game.
 2. Unzip the new `Simulka_v{{VERSION}}.zip`.
-3. Copy the new `Simulka` folder into **Mods** and replace the old one (or delete the old `Simulka` folder first; that's fine now).
+3. Copy the new `Simulka` folder into **Mods** and replace the old one (or delete the old `Simulka` folder first; that's fine, your keys and memories aren't in it).
 4. Start the game. A message shows the new version. **Simulka AI: Settings…** always shows which version you have.
-
-**Updating from version 0.12 or older (only once):** those versions keep your keys and memories **inside** `Mods/Simulka`, so don't delete or replace that folder this time:
-
-1. Quit the game and unzip the new version.
-2. Open the new `Simulka` folder and copy **only the file** `Simulka.ts4script`.
-3. Open **Mods** → **Simulka** (your old folder) and paste it there. Windows: choose **Replace the file in the destination**. Mac: choose **Replace**.
-4. Start the game and load a household. A message says your keys and memories were moved to **SimulkaData**. From then on, update the normal way above.
-
-> **Mac:** don't drag the whole new `Simulka` folder onto an old 0.12 folder: the Finder's **Replace** deletes the whole old folder with your keys and memories.
 
 The mod is now called Simulka AI, but its folder is still called `Simulka`: keep that name.
 
@@ -170,7 +159,6 @@ The mod is now called Simulka AI, but its folder is still called `Simulka`: keep
 | *"Gemini is overloaded right now"* | Google's servers are busy (HTTP 503); your key is fine. Simulka AI already retried and tried other Gemini models. Wait a minute and try again. A free Groq key (see above) lets Simulka AI switch automatically. |
 | *"isn't available from your internet connection"* | The free server can't be reached from your country or provider. Use a free Z.ai key instead (see above). |
 | *"can't trust …"* or *"secure connection … failed"* | Check that your PC's date and time are correct, then try again. If it keeps happening, send `SimulkaData/errors.log` (in **Documents** → **Electronic Arts** → **The Sims 4**) to the mod author. |
-| Keys and Sims' memories are gone after updating from 0.12 or older | The old `Simulka` folder was deleted or replaced before the new version could move them. Look in the Recycle Bin (Mac: Trash) for `Simulka_Settings.txt` and the `SimulkaData` folder, restore them, copy them back into `Mods/Simulka`, and start the game: the mod moves them to their new place. |
 | Anything else | Send `SimulkaData/errors.log` (in **Documents** → **Electronic Arts** → **The Sims 4**) to the mod author. |
 
 **Privacy:** on free plans the AI companies (Google, Groq, Z.ai, OVHcloud) may use what you send to improve their products. Simulka AI sends only your Sims' names, traits and dialogue, so don't type real personal information into conversations.
