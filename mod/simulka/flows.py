@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Simulka: what happens after the player clicks a menu option.
+# Simulka AI: what happens after the player clicks a menu option.
 # Python 3.7 compatible (The Sims 4's Python).
 import os
 
@@ -132,7 +132,7 @@ def start_memory(actor_info, target_info):
 
     def saved(sim_key, text):
         ai.add_note(sid, sim_key, text)
-        game.notify("Simulka", t("note_saved"))
+        game.notify(t("name"), t("note_saved"))
         reopen()
 
     def note_sim():
@@ -146,16 +146,16 @@ def start_memory(actor_info, target_info):
     def delete(sim_key, question):
         def really():
             ai.clear_notes(sid, sim_key)
-            game.notify("Simulka", t("notes_deleted"))
+            game.notify(t("name"), t("notes_deleted"))
             reopen()
-        game.show_ok_cancel("Simulka", question, t("delete_yes"), t("cancel"), on_ok=really)
+        game.show_ok_cancel(t("name"), question, t("delete_yes"), t("cancel"), on_ok=really)
 
     def undo():
-        game.notify("Simulka", t("undone") if ai.undo_pair(sid, a, b) else t("nothing_undo"))
+        game.notify(t("name"), t("undone") if ai.undo_pair(sid, a, b) else t("nothing_undo"))
 
     def forget():
-        game.show_ok_cancel("Simulka", t("forget_confirm", **n), t("forget_yes"), t("cancel"),
-                            on_ok=lambda: game.notify("Simulka", t("forgotten") if ai.reset_pair(sid, a, b)
+        game.show_ok_cancel(t("name"), t("forget_confirm", **n), t("forget_yes"), t("cancel"),
+                            on_ok=lambda: game.notify(t("name"), t("forgotten") if ai.reset_pair(sid, a, b)
                                                       else t("nothing_forget")))
 
     options = [(t("note_about", **n), note_sim), (t("note_world"), note_world)]
@@ -183,7 +183,7 @@ def start_settings(actor_info=None):
                         else t("free_turn_on"), toggle_free_server),
                        (t("set_language"), ask_language),
                        (t("check"), check_connection),
-                       (t("how_key"), lambda: game.show_ok("Simulka", t("how_text"), ok=t("ok")))],
+                       (t("how_key"), lambda: game.show_ok(t("name"), t("how_text"), ok=t("ok")))],
                       cancel=t("close"))
 
 
@@ -199,7 +199,7 @@ def toggle_free_server():
     on = not settings.is_yes(settings.load().get("use_free_server", "no"))
     settings.set_value("use_free_server", "yes" if on else "no")
     ai.CHAIN.cooldown_until.clear()
-    game.notify("Simulka", t("free_on") if on else t("free_off"))
+    game.notify(t("name"), t("free_on") if on else t("free_off"))
     if on:
         check_connection()
 
@@ -214,7 +214,7 @@ def ask_key(which):
             return
         settings.set_value(which + "_key", key)
         ai.CHAIN.cooldown_until.clear()
-        game.notify("Simulka", t("key_saved", name=name))
+        game.notify(t("name"), t("key_saved", name=name))
         check_connection()
 
     game.ask_text(t("key_title", name=name), t("key_prompt", name=name, url=url), save,
@@ -227,7 +227,7 @@ LANGUAGES = [("English", "English"), ("Russian", "Русский (Russian)")]
 
 def set_language(value):
     settings.set_value("language", value)
-    game.notify("Simulka", t("lang_saved", language=value))
+    game.notify(t("name"), t("lang_saved", language=value))
 
 
 def ask_language():
@@ -240,10 +240,10 @@ def check_connection():
     caps = ai.capabilities()
     if caps["secure"] != "ok" or caps["web"] != "ok":
         core.log_error("capabilities: %r" % (caps,))
-    game.notify("Simulka", t("checking"))
+    game.notify(t("name"), t("checking"))
 
     def done(resp):
-        lines = [resp.get("info") or resp.get("error") or "?", "", "Simulka " + version.label()]
+        lines = [resp.get("info") or resp.get("error") or "?", "", t("name") + " " + version.label()]
         if caps["secure"] != "ok":
             lines.append("Secure connections: %s" % caps["secure"])
         game.show_ok(t("check_title"), "\n".join(lines), ok=t("ok"))
@@ -257,9 +257,9 @@ def announce_version():
     try:
         from simulka import migrate
         if migrate.take_notice():
-            game.notify("Simulka", t("migrated"))
+            game.notify(t("name"), t("migrated"))
         if migrate.old_mod_still_installed():
-            game.notify("Simulka", t("old_mod_installed"))
+            game.notify(t("name"), t("old_mod_installed"))
     except Exception as e:
         core.log_error("SimChatter check failed: %r" % (e,))
     path = os.path.join(core.data_dir(), "version.txt")
@@ -270,7 +270,7 @@ def announce_version():
         seen = ""
     if seen == version.label():
         return
-    game.notify("Simulka", t("loaded", version=version.label()))
+    game.notify(t("name"), t("loaded", version=version.label()))
     try:
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(version.label())

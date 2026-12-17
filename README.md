@@ -1,6 +1,8 @@
-# Simulka (developer notes)
+# Simulka AI (developer notes)
 
-Formerly called SimChatter.
+Russian name: «Симулька AI». Formerly called SimChatter. The name players see is
+"Simulka AI"; folders, files and the Python package keep the short name `Simulka`/`simulka`,
+so existing installs, settings and memories carry on unchanged.
 
 Self-contained Sims 4 script mod: AI conversations using the player's own free
 keys. Order: Gemini, Groq, Z.ai (free GLM Flash; for Russia and Belarus, where Gemini
@@ -50,7 +52,10 @@ checks the bytecode version of every file it packs.
 
 Every push runs `.github/workflows/build.yml`: the tests on Python 3.13 and on Python 3.7
 (the game's version), then the build. The player download is attached to the run as an
-artifact named `Simulka_v<version>_build<run>`; the run's summary page has the download link.
+artifact named `Simulka_v<version>_build<run>` (downloading it needs a GitHub login). Pushes to
+`main` also publish the zip as a pre-release tagged `build-<run>`, which anyone can download
+without a GitHub account while the repository is public:
+`https://github.com/p-prakapienka/simulka/releases/download/build-<run>/Simulka_v<version>_build<run>.zip`.
 The version label inside the mod reads `<version> (build <run>, <commit>, <date>)`.
 
 ## Not verified in the real game yet

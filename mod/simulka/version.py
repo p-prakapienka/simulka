@@ -1,7 +1,7 @@
-"""Simulka version. Raise VERSION for every download you hand out.
+"""Simulka AI version. Raise VERSION for every download you hand out.
 BUILD is filled in by tools/build_mod.py: on GitHub "build <run>, <commit>, <date>",
 locally the date and time of the build."""
-VERSION = "0.11.1"
+VERSION = "0.12.0"
 BUILD = "dev"
 
 

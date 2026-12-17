@@ -113,7 +113,7 @@ class ChainTests(Base):
     def test_no_keys_message(self):
         with self.assertRaises(ai.ProviderError) as cm:
             ai.CHAIN.complete([], [])
-        self.assertIn("Simulka: Settings", str(cm.exception))
+        self.assertIn("Simulka AI: Settings", str(cm.exception))
 
     def test_retry_without_json_mode_on_400(self):
         fake_ai.BEHAVIOUR["gemini"] = "400json"

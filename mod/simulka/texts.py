@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-# Simulka interface text. Russian is used when the Sims' language is Russian.
+# Simulka AI interface text. Russian is used when the Sims' language is Russian.
 # Python 3.7 compatible (The Sims 4's Python).
 from simulka import settings
 
 EN = {
-    "menu_talk": "Simulka: Talk...",
-    "menu_quick": "Simulka: Quick Chat...",
-    "menu_memory": "Simulka: Memory & Notes...",
-    "menu_settings": "Simulka: Settings...",
+    "menu_talk": "Simulka AI: Talk...",
+    "menu_quick": "Simulka AI: Quick Chat...",
+    "menu_memory": "Simulka AI: Memory & Notes...",
+    "menu_settings": "Simulka AI: Settings...",
 
     "talk_title": "{actor} to {target}",
     "talk_prompt": "What does {actor} say to {target}?",
@@ -57,10 +57,10 @@ EN = {
     "forgotten": "Memory cleared.",
     "nothing_forget": "There was nothing to forget.",
 
-    "settings_title": "Simulka Settings",
-    "settings_text": "AI order: {order}\nLanguage: {language}\n\nSimulka version {version}",
-    "loaded": "Simulka {version} is ready. Click a Sim to chat.",
-    "migrated": "Simulka (formerly SimChatter) brought over your AI keys and your Sims' memories.",
+    "settings_title": "Simulka AI Settings",
+    "settings_text": "AI order: {order}\nLanguage: {language}\n\nSimulka AI version {version}",
+    "loaded": "Simulka AI {version} is ready. Click a Sim to chat.",
+    "migrated": "Simulka AI (formerly SimChatter) brought over your AI keys and your Sims' memories.",
     "old_mod_installed": ("The old SimChatter mod is still in your Mods folder, so its menus may show up too. "
                           "Please delete the Mods/SimChatter folder and restart the game."),
     "set_gemini": "Gemini key (free, main)...",
@@ -83,7 +83,7 @@ EN = {
     "checking": "Checking your AI keys, a few seconds...",
     "check_title": "Connection check",
 
-    "need_key_title": "Simulka needs a free AI",
+    "need_key_title": "Simulka AI needs a free AI",
     "need_key_text": ("Pick one (all free):\n\n"
                       "Gemini key: the best choice. Get it at aistudio.google.com/apikey\n\n"
                       "Z.ai key: if Gemini doesn't work in your country (Russia, Belarus). "
@@ -94,10 +94,11 @@ EN = {
                  "  console.groq.com/keys -> Create API Key\n\n"
                  "Z.ai (free; works in Russia and Belarus):\n"
                  "  z.ai -> sign up -> z.ai/manage-apikey/apikey-list -> Create a new API key\n\n"
-                 "No key at all: Simulka: Settings > Use the free server.\n\n"
+                 "No key at all: Simulka AI: Settings > Use the free server.\n\n"
                  "Keep your keys private, like passwords."),
 
-    "error_title": "Simulka",
+    "name": "Simulka AI",
+    "error_title": "Simulka AI",
     "no_answer": "{target} couldn't answer: {error}",
 
     # reply window: moods and gestures chosen by the AI
@@ -114,27 +115,27 @@ EN = {
 
     # connection results and errors
     "works": "{name}: works ({secs}s)",
-    "err_key": "{name} key looks wrong (click your Sim > Simulka: Settings to enter it again)",
+    "err_key": "{name} key looks wrong (click your Sim > Simulka AI: Settings to enter it again)",
     "err_rejected": "{name} rejected the request",
     "err_model": "{name} doesn't know the model name in the settings",
     "err_limit": "{name} free limit reached for now",
     "err_busy": "{name} is overloaded right now (a problem on its servers, not your key). Try again in a minute",
-    "tip_groq": ("Tip: add a free backup in Simulka: Settings (a Groq or Z.ai key, or the free server). "
-                 "Then Simulka switches to it by itself when Gemini is busy."),
+    "tip_groq": ("Tip: add a free backup in Simulka AI: Settings (a Groq or Z.ai key, or the free server). "
+                 "Then Simulka AI switches to it by itself when Gemini is busy."),
     "err_blocked": "{name} isn't available from your internet connection",
     "err_ollama": "Ollama isn't running on this PC",
     "err_other": "{name}: {detail}",
-    "err_no_key": "No AI chosen yet. Click your Sim > Simulka: Settings",
+    "err_no_key": "No AI chosen yet. Click your Sim > Simulka AI: Settings",
     "err_none": "No AI could answer. {problems}",
     "err_menu": "Couldn't open the menu. Details: Mods/Simulka/SimulkaData/errors.log",
     "err_textbox": "Couldn't open the text box. Details: Mods/Simulka/SimulkaData/errors.log",
 }
 
 RU = {
-    "menu_talk": "Simulka: Сказать...",
-    "menu_quick": "Simulka: Быстрый разговор...",
-    "menu_memory": "Simulka: Память и заметки...",
-    "menu_settings": "Simulka: Настройки...",
+    "menu_talk": "Симулька AI: Сказать...",
+    "menu_quick": "Симулька AI: Быстрый разговор...",
+    "menu_memory": "Симулька AI: Память и заметки...",
+    "menu_settings": "Симулька AI: Настройки...",
 
     "talk_title": "{actor} — {target}",
     "talk_prompt": "Что скажет {actor}? Собеседник: {target}",
@@ -184,10 +185,10 @@ RU = {
     "forgotten": "Память очищена.",
     "nothing_forget": "Забывать нечего.",
 
-    "settings_title": "Настройки Simulka",
-    "settings_text": "Порядок ИИ: {order}\nЯзык: {language}\n\nВерсия Simulka {version}",
-    "loaded": "Simulka {version} готова. Нажмите на сима, чтобы поговорить.",
-    "migrated": "Simulka (бывший SimChatter) перенесла ваши ключи ИИ и память симов.",
+    "settings_title": "Настройки Симульки AI",
+    "settings_text": "Порядок ИИ: {order}\nЯзык: {language}\n\nВерсия Симульки AI: {version}",
+    "loaded": "Симулька AI {version} готова. Нажмите на сима, чтобы поговорить.",
+    "migrated": "Симулька AI (бывший SimChatter) перенесла ваши ключи ИИ и память симов.",
     "old_mod_installed": ("Старый мод SimChatter всё ещё лежит в папке Mods, поэтому его пункты меню тоже могут появляться. "
                           "Удалите папку Mods/SimChatter и перезапустите игру."),
     "set_gemini": "Ключ Gemini (бесплатный, основной)...",
@@ -210,7 +211,7 @@ RU = {
     "checking": "Проверяю ключи, несколько секунд...",
     "check_title": "Проверка подключения",
 
-    "need_key_title": "Для Simulka нужен бесплатный ИИ",
+    "need_key_title": "Для Симульки AI нужен бесплатный ИИ",
     "need_key_text": ("Выберите один вариант (все бесплатные):\n\n"
                       "Ключ Gemini: лучший вариант. Получить: aistudio.google.com/apikey\n\n"
                       "Ключ Z.ai: если Gemini не работает в вашей стране (Россия, Беларусь). "
@@ -221,10 +222,11 @@ RU = {
                  "  console.groq.com/keys -> Create API Key\n\n"
                  "Z.ai (бесплатно; работает в России и Беларуси):\n"
                  "  z.ai -> регистрация -> z.ai/manage-apikey/apikey-list -> Create a new API key\n\n"
-                 "Совсем без ключа: Simulka: Настройки > Бесплатный сервер без ключа.\n\n"
+                 "Совсем без ключа: Симулька AI: Настройки > Бесплатный сервер без ключа.\n\n"
                  "Никому не показывайте свои ключи — это как пароль."),
 
-    "error_title": "Simulka",
+    "name": "Симулька AI",
+    "error_title": "Симулька AI",
     "no_answer": "{target} не может ответить: {error}",
 
     # окно ответа: настроение и жест, которые выбрал ИИ
@@ -242,17 +244,17 @@ RU = {
 
     # проверка подключения и ошибки
     "works": "{name}: работает ({secs} с)",
-    "err_key": "Ключ {name} не подходит (нажмите на своего сима > Simulka: Настройки и введите его снова)",
+    "err_key": "Ключ {name} не подходит (нажмите на своего сима > Симулька AI: Настройки и введите его снова)",
     "err_rejected": "{name} отклонил запрос",
     "err_model": "{name} не знает модель, указанную в настройках",
     "err_limit": "Бесплатный лимит {name} пока исчерпан",
     "err_busy": "{name} сейчас перегружен (проблема на его серверах, а не с вашим ключом). Попробуйте через минуту",
-    "tip_groq": ("Совет: добавьте бесплатный запасной вариант в Simulka: Настройки (ключ Groq или Z.ai, "
-                 "или бесплатный сервер). Тогда Simulka сама переключится на него, когда Gemini перегружен."),
+    "tip_groq": ("Совет: добавьте бесплатный запасной вариант в меню «Симулька AI: Настройки» (ключ Groq или Z.ai, "
+                 "или бесплатный сервер). Тогда Симулька AI сама переключится на него, когда Gemini перегружен."),
     "err_blocked": "{name} недоступен через ваше интернет-подключение",
     "err_ollama": "Ollama не запущена на этом компьютере",
     "err_other": "{name}: {detail}",
-    "err_no_key": "ИИ ещё не выбран. Нажмите на своего сима > Simulka: Настройки",
+    "err_no_key": "ИИ ещё не выбран. Нажмите на своего сима > Симулька AI: Настройки",
     "err_none": "Ни один ИИ не ответил. {problems}",
     "err_menu": "Не удалось открыть меню. Подробности: Mods/Simulka/SimulkaData/errors.log",
     "err_textbox": "Не удалось открыть поле ввода. Подробности: Mods/Simulka/SimulkaData/errors.log",

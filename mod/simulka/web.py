@@ -55,7 +55,7 @@ def own_roots():
     if _roots[0] is None:
         pem = ROOTS_PEM_OVERRIDE[0] or bundled_roots_pem()
         if not pem:
-            raise WebError("the mod's certificate list (cacert.pem) is missing - reinstall Simulka")
+            raise WebError("the mod's certificate list (cacert.pem) is missing - reinstall Simulka AI")
         _roots[0] = x509.RootStore(pem)
     return _roots[0]
 

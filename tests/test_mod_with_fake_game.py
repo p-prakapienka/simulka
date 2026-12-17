@@ -63,18 +63,18 @@ class PlayTests(unittest.TestCase):
     # ------------------------------------------------------------ menu
     def test_menu_on_other_sim_keeps_game_options(self):
         labels = g.menu_labels(g.ALEX, g.MIA)
-        self.assertEqual(labels, ["Simulka: Talk...", "Simulka: Quick Chat...",
-                                  "Simulka: Memory & Notes..."])
+        self.assertEqual(labels, ["Simulka AI: Talk...", "Simulka AI: Quick Chat...",
+                                  "Simulka AI: Memory & Notes..."])
         affs = g.pie_menu(g.ALEX, g.MIA)
         self.assertIn(g.VanillaSocial, affs)  # the game's own options are still there
 
     def test_menu_on_self_has_notes_and_settings(self):
-        self.assertEqual(g.menu_labels(g.ALEX, g.ALEX), ["Simulka: Memory & Notes...", "Simulka: Settings..."])
+        self.assertEqual(g.menu_labels(g.ALEX, g.ALEX), ["Simulka AI: Memory & Notes...", "Simulka AI: Settings..."])
 
     def test_notes_on_your_own_sim_and_shown_everywhere(self):
         ai.clear_notes("7", "world")
         ai.clear_notes("7", "1")
-        g.click(g.ALEX, g.ALEX, "Simulka: Memory & Notes...")
+        g.click(g.ALEX, g.ALEX, "Simulka AI: Memory & Notes...")
         menu = g.SHOWN[-1]
         self.assertIn("What the AI knows about Alex.", menu.body_text())
         self.assertIn("No notes about Alex yet.", menu.body_text())
@@ -85,7 +85,7 @@ class PlayTests(unittest.TestCase):
         self.assertIn("Notes about Alex:\n- dreams of opening a bakery", menu.body_text())
         self.assertIn("Delete notes about Alex", menu.button_labels())
         # the same note is visible when Mia controls the household and clicks Alex
-        g.click(g.MIA, g.ALEX, "Simulka: Memory & Notes...")
+        g.click(g.MIA, g.ALEX, "Simulka AI: Memory & Notes...")
         self.assertIn("- dreams of opening a bakery", g.SHOWN[-1].body_text())
         self.assertIn("Undo the last exchange", g.SHOWN[-1].button_labels())
         g.SHOWN[-1].press("Delete notes about Alex")
@@ -116,11 +116,11 @@ class PlayTests(unittest.TestCase):
 
     def test_menu_in_russian(self):
         settings.set_value("language", "Russian")
-        self.assertIn("Simulka: Сказать...", g.menu_labels(g.ALEX, g.MIA))
+        self.assertIn("Симулька AI: Сказать...", g.menu_labels(g.ALEX, g.MIA))
 
     # ------------------------------------------------------------ talking
     def test_talk_reply_loop(self):
-        g.click(g.ALEX, g.MIA, "Simulka: Talk...")
+        g.click(g.ALEX, g.MIA, "Simulka AI: Talk...")
         box = g.SHOWN[-1]
         self.assertEqual(box.body_text(), "What does Alex say to Mia?")
         self.assertEqual(box.text_ok(), "Say it")
@@ -156,7 +156,7 @@ class PlayTests(unittest.TestCase):
 
     def test_russian_reply_is_fully_translated(self):
         settings.set_value("language", "Russian")
-        g.click(g.ALEX, g.MIA, "Simulka: Сказать...")
+        g.click(g.ALEX, g.MIA, "Симулька AI: Сказать...")
         g.SHOWN[-1].type_and_ok("Привет!")
         reply = self.wait_for_dialog(4)
         self.assertEqual(reply.title_text(), "Mia Chen (игривое настроение)")
@@ -175,16 +175,16 @@ class PlayTests(unittest.TestCase):
         self.assertEqual(set(texts.EN), set(texts.RU))
 
     def test_empty_or_cancelled_text_sends_nothing(self):
-        g.click(g.ALEX, g.MIA, "Simulka: Talk...")
+        g.click(g.ALEX, g.MIA, "Simulka AI: Talk...")
         g.SHOWN[-1].type_and_ok("   ")
-        g.click(g.ALEX, g.MIA, "Simulka: Talk...")
+        g.click(g.ALEX, g.MIA, "Simulka AI: Talk...")
         g.SHOWN[-1].cancel()
         time.sleep(0.2)
         g.run_timers()
         self.assertEqual(fake_ai.CALLS, [])
 
     def test_quick_chat(self):
-        g.click(g.ALEX, g.MIA, "Simulka: Quick Chat...")
+        g.click(g.ALEX, g.MIA, "Simulka AI: Quick Chat...")
         menu = g.SHOWN[-1]
         self.assertEqual(menu.button_labels(), ["Tell a joke", "Flirt", "Compliment", "Deep talk", "Gossip",
                                                 "Comfort", "Start an argument", "Ask about their day", "Cancel"])
@@ -195,7 +195,7 @@ class PlayTests(unittest.TestCase):
 
     def test_ai_failure_shows_message(self):
         fake_ai.BEHAVIOUR.update(gemini="500", groq="500", ollama="500")
-        g.click(g.ALEX, g.MIA, "Simulka: Quick Chat...")
+        g.click(g.ALEX, g.MIA, "Simulka AI: Quick Chat...")
         g.SHOWN[-1].press("Flirt")
         msg = self.wait_for_dialog(2)
         self.assertIn("Mia couldn't answer", msg.body_text())
@@ -204,9 +204,9 @@ class PlayTests(unittest.TestCase):
     def test_first_run_without_key_guides_player(self):
         with open(settings.path(), "w", encoding="utf-8") as fh:
             fh.write("gemini_key =\nuse_ollama = yes\ngemini_url = http://127.0.0.1:%d/gemini\n" % self.port)
-        g.click(g.ALEX, g.MIA, "Simulka: Talk...")
+        g.click(g.ALEX, g.MIA, "Simulka AI: Talk...")
         intro = g.SHOWN[-1]
-        self.assertEqual(intro.title_text(), "Simulka needs a free AI")
+        self.assertEqual(intro.title_text(), "Simulka AI needs a free AI")
         self.assertIn("aistudio.google.com/apikey", intro.body_text())
         self.assertIn("Russia, Belarus", intro.body_text())
         self.assertEqual(intro.button_labels(), ["Gemini key (free, main)...",
@@ -225,19 +225,19 @@ class PlayTests(unittest.TestCase):
     def test_first_run_free_server_without_any_key(self):
         with open(settings.path(), "w", encoding="utf-8") as fh:
             fh.write("gemini_key =\nuse_ollama = no\nfree_url = http://127.0.0.1:%d/free\n" % self.port)
-        g.click(g.ALEX, g.MIA, "Simulka: Talk...")
+        g.click(g.ALEX, g.MIA, "Simulka AI: Talk...")
         g.SHOWN[-1].press("Use the free server without a key")
         self.assertEqual(settings.load()["use_free_server"], "yes")
         check = self.wait_for_dialog(len(g.SHOWN) + 1)
         self.assertIn("OVHcloud: works", check.body_text())
-        g.click(g.ALEX, g.ALEX, "Simulka: Settings...")
+        g.click(g.ALEX, g.ALEX, "Simulka AI: Settings...")
         menu = g.SHOWN[-1]
         self.assertIn("OVHcloud", menu.body_text())
         menu.press("Stop using the free server without a key")
         self.assertEqual(settings.load()["use_free_server"], "no")
 
     def test_zai_key_from_settings(self):
-        g.click(g.ALEX, g.ALEX, "Simulka: Settings...")
+        g.click(g.ALEX, g.ALEX, "Simulka AI: Settings...")
         g.SHOWN[-1].press("Z.ai key (free; for Russia and Belarus)...")
         box = g.SHOWN[-1]
         self.assertIn("z.ai/manage-apikey/apikey-list", box.body_text())
@@ -245,14 +245,14 @@ class PlayTests(unittest.TestCase):
         self.assertEqual(settings.load()["zai_key"], "0123456789abcdef.ZAIKEY")
 
     def test_bad_key_is_refused(self):
-        g.click(g.ALEX, g.ALEX, "Simulka: Settings...")
+        g.click(g.ALEX, g.ALEX, "Simulka AI: Settings...")
         g.SHOWN[-1].press("Gemini key (free, main)...")
         g.SHOWN[-1].type_and_ok("oops")
         self.assertIn("doesn't look like a full key", g.SHOWN[-1].body_text())
         self.assertEqual(settings.load()["gemini_key"], "AIzaFAKEKEY_0123456789")
 
     def test_settings_menu(self):
-        g.click(g.ALEX, g.ALEX, "Simulka: Settings...")
+        g.click(g.ALEX, g.ALEX, "Simulka AI: Settings...")
         menu = g.SHOWN[-1]
         self.assertIn("Gemini > Groq > Ollama", menu.body_text())
         self.assertEqual(menu.button_labels()[-1], "Close")
@@ -263,8 +263,8 @@ class PlayTests(unittest.TestCase):
         page.press("Русский (Russian)")
         self.assertEqual(settings.load()["language"], "Russian")
         self.assertIn("Теперь симы говорят: Russian.", g.SHOWN[-1].body_text())
-        g.click(g.ALEX, g.ALEX, "Simulka: Настройки...")
-        self.assertEqual(g.SHOWN[-1].title_text(), "Настройки Simulka")
+        g.click(g.ALEX, g.ALEX, "Симулька AI: Настройки...")
+        self.assertEqual(g.SHOWN[-1].title_text(), "Настройки Симульки AI")
         fake_ai.BEHAVIOUR["groq"] = "401"
         g.SHOWN[-1].press("Проверить подключение")
         self.assertEqual(g.SHOWN[-1].body_text(), "Проверяю ключи, несколько секунд...")
@@ -272,7 +272,7 @@ class PlayTests(unittest.TestCase):
         self.assertEqual(check.title_text(), "Проверка подключения")
         self.assertIn("Ключ Groq не подходит", check.body_text())
         self.assertIn("Gemini: работает", check.body_text())
-        g.click(g.ALEX, g.ALEX, "Simulka: Настройки...")
+        g.click(g.ALEX, g.ALEX, "Симулька AI: Настройки...")
         g.SHOWN[-1].press("Язык, на котором говорят симы...")
         self.assertIn("Сейчас: Russian", g.SHOWN[-1].body_text())
         g.SHOWN[-1].press("English")
@@ -281,27 +281,27 @@ class PlayTests(unittest.TestCase):
 
     # ------------------------------------------------------------ memory
     def test_memory_menu(self):
-        g.click(g.ALEX, g.MIA, "Simulka: Talk...")
+        g.click(g.ALEX, g.MIA, "Simulka AI: Talk...")
         g.SHOWN[-1].type_and_ok("Hi")
         self.wait_for_dialog(2)
 
-        g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+        g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
         g.SHOWN[-1].press("Add a note about Mia...")
         g.SHOWN[-1].type_and_ok("secretly loves jazz")
-        g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+        g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
         g.SHOWN[-1].press("Add a story note for this save...")
         g.SHOWN[-1].type_and_ok("It always rains")
-        g.click(g.ALEX, g.MIA, "Simulka: Quick Chat...")
+        g.click(g.ALEX, g.MIA, "Simulka AI: Quick Chat...")
         g.SHOWN[-1].press("Gossip")
         self.wait_for_dialog(len(g.SHOWN) + 1)
         prompt = fake_ai.CALLS[-1][1]["messages"][1]["content"]
         self.assertIn("Mia Chen: secretly loves jazz", prompt)
         self.assertIn("It always rains", prompt)
 
-        g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+        g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
         g.SHOWN[-1].press("Undo the last exchange")
         self.assertEqual(g.SHOWN[-1].body_text(), "Removed the last exchange.")
-        g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+        g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
         g.SHOWN[-1].press("Forget the whole conversation")
         g.SHOWN[-1].ok()  # confirm
         self.assertEqual(g.SHOWN[-1].body_text(), "Memory cleared.")
@@ -312,23 +312,23 @@ class PlayTests(unittest.TestCase):
         from simulka import game
         try:
             g.SAVE_SLOT[0] = 0                     # a new game, never saved
-            g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+            g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
             g.SHOWN[-1].press("Add a note about Mia...")
             g.SHOWN[-1].type_and_ok("is afraid of the dark")
             self.assertIn("- is afraid of the dark", g.SHOWN[-1].body_text())
             g.SAVE_SLOT[0] = 31                    # the player saves: the game now has a slot
-            g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+            g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
             self.assertIn("- is afraid of the dark", g.SHOWN[-1].body_text())
             g.SHOWN[-1].press("Add a note about Mia...")
             g.SHOWN[-1].type_and_ok("likes tea")
             game._last_save.update(id=None, household=None)   # quit the game, start it again, load
-            g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+            g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
             self.assertIn("- is afraid of the dark\n- likes tea", g.SHOWN[-1].body_text())
             g.SAVE_SLOT[0] = 32                    # "Save As" a new slot: same game, same notes
-            g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+            g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
             self.assertIn("- is afraid of the dark\n- likes tea", g.SHOWN[-1].body_text())
             g.SAVE_SLOT[0] = 31                    # the older slot still has its own copy
-            g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+            g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
             self.assertIn("- likes tea", g.SHOWN[-1].body_text())
         finally:
             g.SAVE_SLOT[0] = 7
@@ -343,12 +343,12 @@ class PlayTests(unittest.TestCase):
         ai.add_note("44", "2", "written after saving")
         try:
             g.SAVE_SLOT[0] = 44
-            g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+            g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
             body = g.SHOWN[-1].body_text()
             self.assertIn("- plays the violin\n- written after saving", body)
             self.assertIn("- The town has a lake", body)
             del g.SHOWN[:]
-            g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")   # merged once, not again
+            g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")   # merged once, not again
             self.assertEqual(g.SHOWN[-1].body_text().count("plays the violin"), 1)
         finally:
             g.SAVE_SLOT[0] = 7
@@ -361,9 +361,9 @@ class PlayTests(unittest.TestCase):
         ai.add_note("52", "2", "only in save 52")
         try:
             g.SAVE_SLOT[0] = 51
-            g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+            g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
             g.SAVE_SLOT[0] = 52                    # the player loads a different save
-            g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+            g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
             body = g.SHOWN[-1].body_text()
             self.assertIn("only in save 52", body)
             self.assertNotIn("only in save 51", body)
@@ -390,15 +390,16 @@ class PlayTests(unittest.TestCase):
         os.remove(vfile)
         g.load_zone()
         notice = g.SHOWN[-1]
-        self.assertEqual(notice.body_text(), "Simulka %s is ready. Click a Sim to chat." % version.VERSION)
+        self.assertEqual(notice.body_text(), "Simulka AI %s is ready. Click a Sim to chat." % version.VERSION)
+        self.assertEqual(notice.title_text(), "Simulka AI")
         count = len(g.SHOWN)
         g.load_zone()                                            # same version: no second notice
         self.assertEqual(len(g.SHOWN), count)
-        g.click(g.ALEX, g.ALEX, "Simulka: Settings...")
-        self.assertIn("Simulka version " + version.VERSION, g.SHOWN[-1].body_text())
+        g.click(g.ALEX, g.ALEX, "Simulka AI: Settings...")
+        self.assertIn("Simulka AI version " + version.VERSION, g.SHOWN[-1].body_text())
         g.SHOWN[-1].press("Check connection")
         check = self.wait_for_dialog(len(g.SHOWN) + 1)
-        self.assertIn("Simulka " + version.VERSION, check.body_text())
+        self.assertIn("Simulka AI " + version.VERSION, check.body_text())
         core.log_error("test line")
         with open(os.path.join(core.data_dir(), "errors.log"), encoding="utf-8") as fh:
             self.assertIn("[v%s] test line" % version.VERSION, fh.read())

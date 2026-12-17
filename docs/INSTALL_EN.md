@@ -1,13 +1,13 @@
 ---
-title: "Simulka {{VERSION}}: how to install"
+title: "Simulka AI {{VERSION}}: how to install"
 lang: en
 ---
 
-# Simulka: how to install
+# Simulka AI: how to install
 
 *Version {{VERSION}}*
 
-Simulka lets your Sims really talk. You type what your Sim says, and the other Sim answers in their own personality, mood and relationship, and remembers what you talked about before.
+Simulka AI lets your Sims really talk. You type what your Sim says, and the other Sim answers in their own personality, mood and relationship, and remembers what you talked about before.
 
 It's **free**: it uses Google's free AI with your own free key. Setting it up takes about **5 minutes**, once.
 
@@ -39,7 +39,7 @@ Mods
 3. Tick **Enable Custom Content and Mods** and **Script Mods Allowed**.
 4. Click **Apply Changes** and **restart the game**.
 
-> After big game updates the game sometimes turns mods off again. If Simulka disappears after an update, repeat this step.
+> After big game updates the game sometimes turns mods off again. If Simulka AI disappears after an update, repeat this step.
 
 ---
 
@@ -58,11 +58,11 @@ No card needed. Keep the key private, like a password.
 ## Step 4. Enter the key in the game
 
 1. Load a household.
-2. **Click your own Sim** → **Simulka: Settings…** → **Gemini key…**
+2. **Click your own Sim** → **Simulka AI: Settings…** → **Gemini key…**
 3. Paste the key (**Ctrl+V**, Mac: **Cmd+V**) and click **Save**.
 4. After a few seconds you should see **Gemini: works**. Done! 🎉
 
-> Tip: if you click another Sim before entering a key, Simulka shows the same steps and a button to enter it.
+> Tip: if you click another Sim before entering a key, Simulka AI shows the same steps and a button to enter it.
 
 ---
 
@@ -72,16 +72,16 @@ No card needed. Keep the key private, like a password.
 
 | Menu option | What happens |
 |---|---|
-| **Simulka: Talk…** | Type what your Sim says (the box fits a few lines). The other Sim answers in a window with their portrait and mood. Click **Reply** to keep talking, or **Close**. Both lines also appear in the messages at the top right, so you can scroll back through the conversation. |
-| **Simulka: Quick Chat…** | Pick *Tell a joke*, *Flirt*, *Compliment*, *Deep talk*, *Gossip*, *Comfort*, *Start an argument* or *Ask about their day*. The AI writes both lines. |
-| **Simulka: Memory & Notes…** | Shows what the AI knows about that Sim. Add a note it always remembers about them (*"is secretly afraid of the dark"*), a note for the whole save (*"everyone in town is a vampire"*), delete notes, undo the last exchange, or make them forget the conversation. Works on your own Sim too. |
+| **Simulka AI: Talk…** | Type what your Sim says (the box fits a few lines). The other Sim answers in a window with their portrait and mood. Click **Reply** to keep talking, or **Close**. Both lines also appear in the messages at the top right, so you can scroll back through the conversation. |
+| **Simulka AI: Quick Chat…** | Pick *Tell a joke*, *Flirt*, *Compliment*, *Deep talk*, *Gossip*, *Comfort*, *Start an argument* or *Ask about their day*. The AI writes both lines. |
+| **Simulka AI: Memory & Notes…** | Shows what the AI knows about that Sim. Add a note it always remembers about them (*"is secretly afraid of the dark"*), a note for the whole save (*"everyone in town is a vampire"*), delete notes, undo the last exchange, or make them forget the conversation. Works on your own Sim too. |
 
-**Click your own Sim** → **Simulka: Memory & Notes…** for notes about your Sim, or **Simulka: Settings…** to change keys, change the language Sims speak, or check the connection.
+**Click your own Sim** → **Simulka AI: Memory & Notes…** for notes about your Sim, or **Simulka AI: Settings…** to change keys, change the language Sims speak, or check the connection.
 
 **Good to know**
 
 * Sims remember earlier conversations, separately for each pair of Sims and each save.
-* Pick the language Sims speak in Settings → **Language Sims speak…**: **English** or **Русский (Russian)**. With Russian, the Simulka menus switch to Russian too.
+* Pick the language Sims speak in Settings → **Language Sims speak…**: **English** or **Русский (Russian)**. With Russian, the Simulka AI menus switch to Russian too.
 * Sometimes a reply comes with a gesture, like *(Mia wants to hug)*. For now it's only text.
 * The free plan gives a few hundred replies a day and resets daily.
 * Pets don't talk.
@@ -96,32 +96,32 @@ Google's Gemini isn't available in some countries, for example Russia and Belaru
 
 1. Go to <https://z.ai/model-api> and sign up (email or Google account). No card needed.
 2. Open <https://z.ai/manage-apikey/apikey-list>, click **Create a new API key**, type any name and copy the key.
-3. In the game: click your Sim → **Simulka: Settings…** → **Z.ai key…** → paste → **Save**.
+3. In the game: click your Sim → **Simulka AI: Settings…** → **Z.ai key…** → paste → **Save**.
 4. After a few seconds you should see **Z.ai: works**.
 
-**Option 2: no key at all.** In the game: click your Sim → **Simulka: Settings…** → **Use the free server without a key**. You should see **OVHcloud: works**. This free server (OVHcloud, in Europe) answers only a few messages a minute, so wait a moment between messages. In Russia some internet providers slow down connections to European servers, so it may not work for everyone.
+**Option 2: no key at all.** In the game: click your Sim → **Simulka AI: Settings…** → **Use the free server without a key**. You should see **OVHcloud: works**. This free server (OVHcloud, in Europe) answers only a few messages a minute, so wait a moment between messages. In Russia some internet providers slow down connections to European servers, so it may not work for everyone.
 
-You can use both: Simulka tries Z.ai first and the free server when Z.ai can't answer.
+You can use both: Simulka AI tries Z.ai first and the free server when Z.ai can't answer.
 
 ---
 
 ## Optional: more free replies (Groq)
 
-If you chat a lot and run out of Gemini's daily replies, Simulka can switch to Groq automatically.
+If you chat a lot and run out of Gemini's daily replies, Simulka AI can switch to Groq automatically.
 
 1. Go to <https://console.groq.com/keys> and sign up (free).
 2. Click **Create API Key**, type any name, click **Submit**, and **copy the key right away**. It starts with `gsk_` and is shown only once.
-3. In the game: click your Sim → **Simulka: Settings…** → **Groq key…** → paste → **Save**.
+3. In the game: click your Sim → **Simulka AI: Settings…** → **Groq key…** → paste → **Save**.
 
 ---
 
 ## Optional: offline AI on your own computer (Ollama)
 
-For a strong gaming PC (graphics card with 8 GB or more of video memory) or a Mac with an M1 or newer chip and 16 GB of memory. Simulka uses it only when the online AIs can't answer. The game can stutter for a moment while it thinks.
+For a strong gaming PC (graphics card with 8 GB or more of video memory) or a Mac with an M1 or newer chip and 16 GB of memory. Simulka AI uses it only when the online AIs can't answer. The game can stutter for a moment while it thinks.
 
 1. Install Ollama from <https://ollama.com/download>.
 2. Open **Command Prompt** (Windows) or **Terminal** (Mac), type `ollama pull gemma4:e4b` and press Enter (it downloads several GB).
-3. Nothing else to do: Simulka finds it by itself.
+3. Nothing else to do: Simulka AI finds it by itself.
 
 ---
 
@@ -129,22 +129,22 @@ For a strong gaming PC (graphics card with 8 GB or more of video memory) or a Ma
 
 | What you see | What to do |
 |---|---|
-| No **Simulka** options when you click a Sim | Check Steps 1 and 2, then restart the game. Load the household again after the restart. |
+| No **Simulka AI** options when you click a Sim | Check Steps 1 and 2, then restart the game. Load the household again after the restart. |
 | *"key looks wrong"* | Copy the key again from the website and enter it again in **Settings**. |
 | Pasting doesn't work in the key box | Open `Mods/Simulka/Simulka_Settings.txt` (it appears after the first game start) with Notepad (Mac: TextEdit), paste the key right after `gemini_key =`, and save. |
 | *"free limit reached"* | Today's free replies are used up. Wait until tomorrow, or add a Groq key. |
-| *"Gemini is overloaded right now"* | Google's servers are busy (HTTP 503); your key is fine. Simulka already retried and tried other Gemini models. Wait a minute and try again. A free Groq key (see above) lets Simulka switch automatically. |
+| *"Gemini is overloaded right now"* | Google's servers are busy (HTTP 503); your key is fine. Simulka AI already retried and tried other Gemini models. Wait a minute and try again. A free Groq key (see above) lets Simulka AI switch automatically. |
 | *"isn't available from your internet connection"* | The free server can't be reached from your country or provider. Use a free Z.ai key instead (see above). |
 | *"can't trust …"* or *"secure connection … failed"* | Check that your PC's date and time are correct, then try again. If it keeps happening, send `Mods/Simulka/SimulkaData/errors.log` to the mod author. |
 | Anything else | Send `Mods/Simulka/SimulkaData/errors.log` to the mod author. |
 
-**Privacy:** on free plans the AI companies (Google, Groq, Z.ai, OVHcloud) may use what you send to improve their products. Simulka sends only your Sims' names, traits and dialogue, so don't type real personal information into conversations.
+**Privacy:** on free plans the AI companies (Google, Groq, Z.ai, OVHcloud) may use what you send to improve their products. Simulka AI sends only your Sims' names, traits and dialogue, so don't type real personal information into conversations.
 
-**Coming from SimChatter?** Simulka is the new name of SimChatter.
+**Coming from SimChatter?** Simulka AI is the new name of SimChatter.
 1. Copy the `Simulka` folder into **Mods**. Leave the old `SimChatter` folder there for now.
-2. Start the game and load a household. Simulka copies your keys and your Sims' memories from SimChatter and tells you so.
+2. Start the game and load a household. Simulka AI copies your keys and your Sims' memories from SimChatter and tells you so.
 3. Quit the game, delete the `Mods/SimChatter` folder, and start the game again. Until you do, a message reminds you, because both mods would show their menus.
 
-**To update to a new version,** copy the new `Simulka` folder into **Mods** and choose **Replace the files** when asked. Your keys and your Sims' memories are kept. In the game a message shows the new version, and **Simulka: Settings…** always shows which version you have.
+**To update to a new version,** copy the new `Simulka` folder (the mod is now called Simulka AI, but its folder is still `Simulka`) into **Mods** and choose **Replace the files** when asked. Your keys and your Sims' memories are kept. In the game a message shows the new version, and **Simulka AI: Settings…** always shows which version you have.
 
 **To remove the mod,** delete the `Mods/Simulka` folder.
