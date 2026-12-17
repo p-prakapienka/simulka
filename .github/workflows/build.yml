@@ -56,6 +56,8 @@ jobs:
           mkdir dist/player
           python -m zipfile -e "dist/Simulka_v${VERSION}.zip" dist/player
           echo "name=Simulka_v${VERSION}_build${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          # The same download as one zip, for the public release below.
+          cp "dist/Simulka_v${VERSION}.zip" "dist/Simulka_v${VERSION}_build${GITHUB_RUN_NUMBER}.zip"
       - name: Upload
         id: upload
         uses: actions/upload-artifact@v4
@@ -63,7 +65,42 @@ jobs:
           name: ${{ steps.build.outputs.name }}
           path: dist/player/
           if-no-files-found: error
+      - name: Keep the zip for the release
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-zip
+          path: dist/${{ steps.build.outputs.name }}.zip
+          if-no-files-found: error
+          retention-days: 1
       - name: Download link
         run: |
           echo "### ${{ steps.build.outputs.name }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Download: ${{ steps.upload.outputs.artifact-url }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Download (GitHub login): ${{ steps.upload.outputs.artifact-url }}" >> "$GITHUB_STEP_SUMMARY"
+    outputs:
+      name: ${{ steps.build.outputs.name }}
+
+  release:
+    # Release files in a public repository can be downloaded by anyone, without a GitHub account.
+    name: Publish the download for everyone
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-zip
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.build.outputs.name }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          TAG="build-${GITHUB_RUN_NUMBER}"
+          printf '%s\n\nCommit %s\n' "$(printf '%s' "$MESSAGE" | head -n 1)" "${GITHUB_SHA::7}" > notes.txt
+          gh release create "$TAG" "${NAME}.zip" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$NAME" --notes-file notes.txt --prerelease
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${NAME}.zip"
+          echo "### Public download (no GitHub account needed)" >> "$GITHUB_STEP_SUMMARY"
+          echo "$URL" >> "$GITHUB_STEP_SUMMARY"
