@@ -11,6 +11,8 @@ Simulka AI lets your Sims really talk. You type what your Sim says, and the othe
 
 It's **free**: it uses Google's free AI with your own free key. Setting it up takes about **5 minutes**, once.
 
+> **Already have an older version?** Don't delete it! Go to [Updating to a new version](#update): deleting the old `Simulka` folder also deletes your keys and everything your Sims remember.
+
 ---
 
 ## Step 1. Copy the mod into your Mods folder
@@ -27,6 +29,8 @@ Mods
  └─ Simulka
      └─ Simulka.ts4script
 ```
+
+After the first game start, two more things appear in this folder: `Simulka_Settings.txt` (your keys) and the `SimulkaData` folder (your Sims' memories and notes). Never delete them; see [Updating to a new version](#update).
 
 > Don't put it deeper inside other folders: the game only loads script mods at most one folder inside Mods.
 
@@ -125,6 +129,36 @@ For a strong gaming PC (graphics card with 8 GB or more of video memory) or a Ma
 
 ---
 
+## Updating to a new version {#update}
+
+**Do not delete the old `Simulka` folder before installing a new version.** Besides the mod itself, it holds your own data, which the download doesn't have:
+
+| In `Mods/Simulka` | What it is | On update |
+|---|---|---|
+| `Simulka.ts4script` | The mod itself | **Replace** with the new one |
+| `Simulka_Settings.txt` | Your AI keys and the language Sims speak | **Never delete** |
+| `SimulkaData` (folder) | What your Sims remember, your notes, the error log | **Never delete** |
+
+If you delete the folder, you'll have to enter your keys again, and your Sims forget every conversation and note. Nothing can bring them back, except the Recycle Bin (Mac: Trash) if you haven't emptied it.
+
+**How to update (Windows and Mac):**
+
+1. Quit the game.
+2. Unzip the new `Simulka_v{{VERSION}}.zip`.
+3. Open the new `Simulka` folder you just unzipped and copy **only the file** `Simulka.ts4script`.
+4. Open **Mods** → **Simulka** (your old folder) and paste it there.
+   * **Windows:** choose **Replace the file in the destination**.
+   * **Mac:** choose **Replace**.
+5. Start the game. A message shows the new version. **Simulka AI: Settings…** always shows which version you have.
+
+> **Mac:** don't drag the whole new `Simulka` folder onto the old one. The Finder then asks to **Replace** the whole folder, which deletes your keys and memories. Copy only the `Simulka.ts4script` file, as above.
+
+> Want to be extra safe? Before updating, copy `Simulka_Settings.txt` and the `SimulkaData` folder to your Desktop. If something goes wrong, copy them back into `Mods/Simulka`.
+
+The mod is now called Simulka AI, but its folder is still called `Simulka`: keep that name.
+
+---
+
 ## Problems and fixes
 
 | What you see | What to do |
@@ -136,6 +170,7 @@ For a strong gaming PC (graphics card with 8 GB or more of video memory) or a Ma
 | *"Gemini is overloaded right now"* | Google's servers are busy (HTTP 503); your key is fine. Simulka AI already retried and tried other Gemini models. Wait a minute and try again. A free Groq key (see above) lets Simulka AI switch automatically. |
 | *"isn't available from your internet connection"* | The free server can't be reached from your country or provider. Use a free Z.ai key instead (see above). |
 | *"can't trust …"* or *"secure connection … failed"* | Check that your PC's date and time are correct, then try again. If it keeps happening, send `Mods/Simulka/SimulkaData/errors.log` to the mod author. |
+| Keys and Sims' memories are gone after an update | The old `Simulka` folder was deleted or replaced. Look in the Recycle Bin (Mac: Trash) for `Simulka_Settings.txt` and `SimulkaData`, restore them, and copy them back into `Mods/Simulka`. Next time, see [Updating to a new version](#update). |
 | Anything else | Send `Mods/Simulka/SimulkaData/errors.log` to the mod author. |
 
 **Privacy:** on free plans the AI companies (Google, Groq, Z.ai, OVHcloud) may use what you send to improve their products. Simulka AI sends only your Sims' names, traits and dialogue, so don't type real personal information into conversations.
@@ -145,6 +180,6 @@ For a strong gaming PC (graphics card with 8 GB or more of video memory) or a Ma
 2. Start the game and load a household. Simulka AI copies your keys and your Sims' memories from SimChatter and tells you so.
 3. Quit the game, delete the `Mods/SimChatter` folder, and start the game again. Until you do, a message reminds you, because both mods would show their menus.
 
-**To update to a new version,** copy the new `Simulka` folder (the mod is now called Simulka AI, but its folder is still `Simulka`) into **Mods** and choose **Replace the files** when asked. Your keys and your Sims' memories are kept. In the game a message shows the new version, and **Simulka AI: Settings…** always shows which version you have.
+**To update to a new version,** see [Updating to a new version](#update). Don't delete the old folder.
 
-**To remove the mod,** delete the `Mods/Simulka` folder.
+**To remove the mod for good,** delete the `Mods/Simulka` folder. This also deletes your keys and your Sims' memories.
