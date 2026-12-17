@@ -1,0 +1,69 @@
+name: Test and build
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: Tests (Python 3.13)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m unittest discover -s tests -v
+
+  test-py37:
+    # The game runs Python 3.7, so the mod's code is also tested on it.
+    name: Tests (Python 3.7, the game's version)
+    runs-on: ubuntu-latest
+    container: python:3.7-bookworm
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m unittest discover -s tests -v
+
+  build:
+    name: Build the player download
+    needs: [test, test-py37]
+    runs-on: ubuntu-latest
+    container: python:3.7-bookworm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pandoc (for the install guides)
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends pandoc
+      - name: Build
+        id: build
+        run: |
+          VERSION=$(python -c "import sys; sys.path.insert(0, 'mod/simulka'); import version; print(version.VERSION)")
+          python tools/build_mod.py --py37 "$(command -v python)" \
+            --build "build ${GITHUB_RUN_NUMBER}, ${GITHUB_SHA::7}, $(date -u +%Y-%m-%d)"
+          # GitHub zips the artifact itself, so upload the zip's contents (no zip inside a zip).
+          mkdir dist/player
+          python -m zipfile -e "dist/Simulka_v${VERSION}.zip" dist/player
+          echo "name=Simulka_v${VERSION}_build${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+      - name: Upload
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build.outputs.name }}
+          path: dist/player/
+          if-no-files-found: error
+      - name: Download link
+        run: |
+          echo "### ${{ steps.build.outputs.name }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Download: ${{ steps.upload.outputs.artifact-url }}" >> "$GITHUB_STEP_SUMMARY"

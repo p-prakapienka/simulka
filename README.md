@@ -44,6 +44,13 @@ files and bytecode from other versions. The build therefore needs a Python 3.7
 interpreter (Windows: `py -3.7`; Linux: build 3.7.17 from python.org source) and
 checks the bytecode version of every file it packs.
 
+### On GitHub
+
+Every push runs `.github/workflows/build.yml`: the tests on Python 3.13 and on Python 3.7
+(the game's version), then the build. The player download is attached to the run as an
+artifact named `Simulka_v<version>_build<run>`; the run's summary page has the download link.
+The version label inside the mod reads `<version> (build <run>, <commit>, <date>)`.
+
 ## Not verified in the real game yet
 
 * The game's Python has **no `ssl` module** (seen in the game: `No module named '_ssl'`),

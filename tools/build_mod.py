@@ -14,7 +14,9 @@ The .ts4script holds the simulka package compiled to .pyc by Python 3.7
 (the game's Python; the game ignores .py files and other .pyc versions)
 plus cacert.pem. Source code and tests are never put into the player download.
 
-    python tools/build_mod.py --py37 path/to/python3.7
+    python tools/build_mod.py --py37 path/to/python3.7 [--build "build 12, 2026-12-17"]
+
+--build sets the build label players see next to the version (default: date and time).
 """
 import argparse
 import ast
@@ -50,7 +52,10 @@ def check_py37_syntax():
         if name.endswith(".py"):
             path = os.path.join(PKG, name)
             with open(path, encoding="utf-8") as fh:
-                ast.parse(fh.read(), filename=path, feature_version=(3, 7))
+                if sys.version_info >= (3, 8):
+                    ast.parse(fh.read(), filename=path, feature_version=(3, 7))
+                else:  # running on 3.7 itself: a plain parse is the real check
+                    ast.parse(fh.read(), filename=path)
 
 
 PY37_MAGIC = b"B\r\r\n"  # importlib.util.MAGIC_NUMBER of Python 3.7
@@ -95,6 +100,12 @@ def check_game_can_load(script, py37):
         raise SystemExit("unexpected check output: %r" % out)
 
 
+def embed_flag(pandoc):
+    """--embed-resources since pandoc 2.19; older pandoc (e.g. Debian 12's) only has --self-contained."""
+    help_text = subprocess.check_output([pandoc, "--help"]).decode(errors="replace")
+    return "--embed-resources" if "--embed-resources" in help_text else "--self-contained"
+
+
 def build_guides(out_dir):
     pandoc = shutil.which("pandoc")
     if not pandoc:
@@ -106,7 +117,7 @@ def build_guides(out_dir):
         with open(src, "w", encoding="utf-8") as fh:
             fh.write(text)
         dst = os.path.join(out_dir, "INSTALL_%s.html" % lang)
-        subprocess.check_call([pandoc, src, "-s", "--embed-resources",
+        subprocess.check_call([pandoc, src, "-s", embed_flag(pandoc),
                                "--css", os.path.join(DOCS, "guide.css"), "-o", dst])
         os.remove(src)
 
@@ -138,4 +149,10 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--py37", required=True,
                     help="path to a Python 3.7 interpreter (the game only loads 3.7 .pyc files)")
-    build(ap.parse_args().py37)
+    ap.add_argument("--build", help="build label shown next to the version (default: date and time)")
+    args = ap.parse_args()
+    if args.build:
+        if '"' in args.build or "\\" in args.build:
+            raise SystemExit("--build may not contain quotes or backslashes")
+        BUILD = args.build
+    build(args.py37)
