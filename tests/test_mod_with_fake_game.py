@@ -307,6 +307,70 @@ class PlayTests(unittest.TestCase):
         self.assertEqual(g.SHOWN[-1].body_text(), "Memory cleared.")
         self.assertEqual(ai.get_pair("7", "1", "2")["log"], [])
 
+    def test_notes_survive_the_first_save_of_a_new_game(self):
+        """SIM-017: notes written in a new game vanished once the game was saved."""
+        from simulka import game
+        try:
+            g.SAVE_SLOT[0] = 0                     # a new game, never saved
+            g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+            g.SHOWN[-1].press("Add a note about Mia...")
+            g.SHOWN[-1].type_and_ok("is afraid of the dark")
+            self.assertIn("- is afraid of the dark", g.SHOWN[-1].body_text())
+            g.SAVE_SLOT[0] = 31                    # the player saves: the game now has a slot
+            g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+            self.assertIn("- is afraid of the dark", g.SHOWN[-1].body_text())
+            g.SHOWN[-1].press("Add a note about Mia...")
+            g.SHOWN[-1].type_and_ok("likes tea")
+            game._last_save.update(id=None, household=None)   # quit the game, start it again, load
+            g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+            self.assertIn("- is afraid of the dark\n- likes tea", g.SHOWN[-1].body_text())
+            g.SAVE_SLOT[0] = 32                    # "Save As" a new slot: same game, same notes
+            g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+            self.assertIn("- is afraid of the dark\n- likes tea", g.SHOWN[-1].body_text())
+            g.SAVE_SLOT[0] = 31                    # the older slot still has its own copy
+            g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+            self.assertIn("- likes tea", g.SHOWN[-1].body_text())
+        finally:
+            g.SAVE_SLOT[0] = 7
+            game._last_save.update(id=None, household=None)
+
+    def test_notes_lost_by_older_versions_come_back(self):
+        """Notes an older Simulka kept for an unsaved game reappear once that game is loaded."""
+        from simulka import game
+        game._last_save.update(id=None, household=None)
+        ai.add_note("household_10", "2", "plays the violin")         # left behind by 0.11.0
+        ai.add_note("household_10", "world", "The town has a lake")
+        ai.add_note("44", "2", "written after saving")
+        try:
+            g.SAVE_SLOT[0] = 44
+            g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+            body = g.SHOWN[-1].body_text()
+            self.assertIn("- plays the violin\n- written after saving", body)
+            self.assertIn("- The town has a lake", body)
+            del g.SHOWN[:]
+            g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")   # merged once, not again
+            self.assertEqual(g.SHOWN[-1].body_text().count("plays the violin"), 1)
+        finally:
+            g.SAVE_SLOT[0] = 7
+            game._last_save.update(id=None, household=None)
+
+    def test_another_save_keeps_its_own_notes(self):
+        from simulka import game
+        game._last_save.update(id=None, household=None)
+        ai.add_note("51", "2", "only in save 51")
+        ai.add_note("52", "2", "only in save 52")
+        try:
+            g.SAVE_SLOT[0] = 51
+            g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+            g.SAVE_SLOT[0] = 52                    # the player loads a different save
+            g.click(g.ALEX, g.MIA, "Simulka: Memory & Notes...")
+            body = g.SHOWN[-1].body_text()
+            self.assertIn("only in save 52", body)
+            self.assertNotIn("only in save 51", body)
+        finally:
+            g.SAVE_SLOT[0] = 7
+            game._last_save.update(id=None, household=None)
+
     # ------------------------------------------------------------ console backup
     def test_console_backup(self):
         for name in ("chat", "chat.joke", "chat.settings", "chat.status", "chat.test", "chat.menu", "chat.help"):

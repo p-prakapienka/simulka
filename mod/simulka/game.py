@@ -192,12 +192,27 @@ def setting():
     return ctx
 
 
+_last_save = {"id": None, "household": None}
+
+
 def save_id():
+    """Which game's memory to use: the save slot, or the household while a new game has no slot yet.
+
+    When the same game gets a new slot (its first save, or "Save As"), its notes and
+    conversations are brought along, so nothing seems to vanish after saving."""
     import services
+    from simulka import ai
     slot = _try(lambda: services.get_persistence_service().get_save_slot_proto_buff().slot_id)
-    if slot:
-        return str(slot)
-    return "household_%s" % _try(lambda: services.active_household_id(), "0")
+    household = _try(lambda: services.active_household_id(), 0) or 0
+    key = str(slot) if slot else ai.UNSAVED_PREFIX + str(household)
+    last = _last_save
+    same_game = last["household"] == household and household
+    try:
+        ai.carry_over_memory(last["id"] if same_game else None, key, household)
+    except Exception as e:
+        core.log_error("could not carry memory over to save %s: %r" % (key, e))
+    last["id"], last["household"] = key, household
+    return key
 
 
 def chat_request(actor_info, target_info, style="talk", message="", nearby=True):

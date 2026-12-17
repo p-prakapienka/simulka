@@ -380,6 +380,7 @@ _mod("relationships.global_relationship_tuning",
      RelationshipGlobalTuning=types.SimpleNamespace(REL_INSPECTOR_TRACK="friendship"))
 
 _now = types.SimpleNamespace(hour=lambda: 18, minute=lambda: 5, day=lambda: 2)
+SAVE_SLOT = [7]   # 0 = a new game that hasn't been saved yet
 _mod("services",
      active_sim_info=lambda: ALEX,
      active_household_id=lambda: 10,
@@ -391,7 +392,7 @@ _mod("services",
      current_zone_id=lambda: 5,
      get_persistence_service=lambda: types.SimpleNamespace(
          get_zone_proto_buff=lambda z: types.SimpleNamespace(name="Painter's Loft"),
-         get_save_slot_proto_buff=lambda: types.SimpleNamespace(slot_id=7)),
+         get_save_slot_proto_buff=lambda: types.SimpleNamespace(slot_id=SAVE_SLOT[0])),
      current_region=lambda: type("Region_WillowCreek", (), {}),
      season_service=lambda: None)
 

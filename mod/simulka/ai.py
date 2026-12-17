@@ -4,6 +4,7 @@
 import json
 import os
 import re
+import shutil
 import threading
 import time
 
@@ -416,6 +417,63 @@ def undo_pair(save_id, a, b):
             removed += 1
         put_pair(save_id, a, b, data)
         return removed
+
+
+UNSAVED_PREFIX = "household_"   # a new game that has no save slot yet
+
+
+def _merge_notes(older, newer):
+    """Older notes first, then the newer ones that aren't already there."""
+    out = {"world": list(older.get("world", [])), "sims": {}}
+    for note in newer.get("world", []):
+        if note not in out["world"]:
+            out["world"].append(note)
+    for sim in list(older.get("sims", {})) + list(newer.get("sims", {})):
+        if sim in out["sims"]:
+            continue
+        items = list(older.get("sims", {}).get(sim, []))
+        items += [n for n in newer.get("sims", {}).get(sim, []) if n not in items]
+        out["sims"][sim] = items
+    return out
+
+
+def _merge_memory(src, dst):
+    """Copy one save's memory folder into another without losing anything already there."""
+    if not os.path.isdir(dst):
+        os.makedirs(dst)
+    for name in os.listdir(src):
+        s, d = os.path.join(src, name), os.path.join(dst, name)
+        if name == "notes.json":
+            _write_json(d, _merge_notes(_read_json(s, {}), _read_json(d, {})))
+        elif os.path.isfile(s) and not name.endswith(".tmp") and not os.path.exists(d):
+            shutil.copy2(s, d)
+
+
+def carry_over_memory(old_save_id, new_save_id, household_id=None):
+    """Keep a game's notes and conversations when its save slot changes.
+
+    A new game has no save slot until it is first saved, so its memory is kept under the
+    household; the first save (and "Save As" into a new slot) gives the same game a new
+    slot number. Returns True if something was brought over."""
+    with _lock:
+        moved = False
+        new_dir = _save_dir(new_save_id)
+        # 1. The memory of this household from before its game was first saved.
+        if household_id and not str(new_save_id).startswith(UNSAVED_PREFIX):
+            unsaved = _save_dir(UNSAVED_PREFIX + str(household_id))
+            if os.path.isdir(unsaved) and os.listdir(unsaved):
+                _merge_memory(unsaved, new_dir)
+                os.rename(unsaved, "%s_moved_to_%s" % (unsaved, _safe(new_save_id)))
+                core.log_error("memory of the unsaved game moved to save %s" % new_save_id)
+                moved = True
+        # 2. The same game saved into another slot ("Save As"): copy, if the new slot has none yet.
+        if old_save_id and old_save_id != new_save_id:
+            old_dir = _save_dir(old_save_id)
+            if os.path.isdir(old_dir) and os.listdir(old_dir) and not (os.path.isdir(new_dir) and os.listdir(new_dir)):
+                _merge_memory(old_dir, new_dir)
+                core.log_error("memory of save %s copied to save %s" % (old_save_id, new_save_id))
+                moved = True
+        return moved
 
 
 def _notes_path(save_id):
