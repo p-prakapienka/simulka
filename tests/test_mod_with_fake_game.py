@@ -112,7 +112,8 @@ class PlayTests(unittest.TestCase):
         shown = g.SHOWN[before:]
         self.assertEqual(len(shown), 2)
         self.assertEqual(self.notification(shown[0]),
-                         ("Notes about Mia", "- secretly loves jazz\n- owes Alex 20 simoleons"))
+                         ("Notes about Mia", "Traits (the AI knows them):\nSnob and Hot-Headed\n\n"
+                                             "- secretly loves jazz\n- owes Alex 20 simoleons"))
         self.assertEqual(shown[0].icon, ("icon", g.MIA.sim))   # Mia's portrait
         self.assertEqual(self.notification(shown[1]), ("Story notes for this save", "- It always rains"))
         ai.clear_notes("7", "world")
@@ -142,7 +143,9 @@ class PlayTests(unittest.TestCase):
         self.assertGreater(len(shown), 1)
         titles = [d.title_text() for d in shown]
         self.assertEqual(titles[0], "Notes about Mia (1/%d)" % len(shown))
-        joined = "\n".join(d.body_text() for d in shown)
+        self.assertTrue(shown[0].body_text().startswith("Traits (the AI knows them):\nSnob and Hot-Headed\n\n"))
+        self.assertNotIn("Traits", shown[1].body_text())            # traits only in the first message
+        joined = "\n".join(d.body_text() for d in shown).split("\n\n", 1)[1]
         self.assertEqual(joined, "\n".join("- " + x for x in ai.get_notes("7")["sims"]["2"]))  # nothing lost
         for d in shown:
             self.assertLessEqual(len(d.body_text()), 900)
@@ -156,8 +159,68 @@ class PlayTests(unittest.TestCase):
         self.assertIn("Симулька AI: Заметки", g.menu_labels(g.ALEX, g.MIA))
         before = len(g.SHOWN)
         g.click(g.ALEX, g.MIA, "Симулька AI: Заметки")
-        self.assertEqual(self.notification(g.SHOWN[before]), ("Заметки: Mia", "- тайно любит джаз"))
+        self.assertEqual(self.notification(g.SHOWN[before]),
+                         ("Заметки: Mia", "Черты характера (их знает ИИ):\nSnob and Hot-Headed\n\n- тайно любит джаз"))
         ai.clear_notes("7", "2")
+
+    # ------------------------------------------------------------ SIM-030
+    def test_traits_shown_with_the_notes(self):
+        """SIM-030: the player sees the traits the mod reads, named the way the game names them."""
+        ai.clear_notes("7", "world")
+        ai.clear_notes("7", "2")
+        g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
+        body = g.SHOWN[-1].body_text()
+        self.assertIn("What Alex and Mia remember about each other.\n\n"
+                      "Traits (the AI knows them):\nSnob and Hot-Headed\n\nNo notes about Mia yet.", body)
+        before = len(g.SHOWN)
+        g.click(g.ALEX, g.MIA, "Simulka AI: Notes")
+        title, text = self.notification(g.SHOWN[before])
+        self.assertTrue(text.startswith("Traits (the AI knows them):\nSnob and Hot-Headed\n\nNo notes about Mia yet."))
+        before = len(g.SHOWN)
+        g.click(g.ALEX, g.ALEX, "Simulka AI: Notes")         # one trait
+        self.assertIn("Traits (the AI knows them):\nGoofball\n", g.SHOWN[before].body_text())
+
+    def test_traits_fall_back_to_plain_names(self):
+        """If the game can't name a trait, the plain name from the mod is shown instead."""
+        broken = g.trait("trait_Snob")
+        broken.display_name = staticmethod(lambda sim_info: 1 / 0)
+        old = g.MIA.trait_tracker.personality_traits
+        g.MIA.trait_tracker.personality_traits = [broken]
+        try:
+            g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
+            self.assertIn("Traits (the AI knows them):\nSnob\n", g.SHOWN[-1].body_text())
+        finally:
+            g.MIA.trait_tracker.personality_traits = old
+
+    def test_no_traits_no_traits_line(self):
+        old = g.MIA.trait_tracker.personality_traits
+        g.MIA.trait_tracker.personality_traits = []
+        try:
+            g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
+            self.assertNotIn("Traits", g.SHOWN[-1].body_text())
+            self.assertIn("No notes about Mia yet.", g.SHOWN[-1].body_text())
+        finally:
+            g.MIA.trait_tracker.personality_traits = old
+
+    # ------------------------------------------------------------ SIM-031
+    def test_new_quick_chat_topics(self):
+        """SIM-031: weather, interests, hobbies and dreams, each with its own instruction to the AI."""
+        expected = {"Talk about the weather": "about the weather", "Discuss interests": "about their interests",
+                    "Ask about hobbies": "about their hobbies", "Ask what they dream about": "what they dream about"}
+        for label, phrase in expected.items():
+            g.click(g.ALEX, g.MIA, "Simulka AI: Quick Chat...")
+            g.SHOWN[-1].press(label)
+            self.wait_for_dialog(len(g.SHOWN) + 1)
+            self.assertIn(phrase, fake_ai.CALLS[-1][1]["messages"][1]["content"])
+
+    def test_new_quick_chat_topics_in_russian(self):
+        settings.set_value("language", "Russian")
+        g.click(g.ALEX, g.MIA, "Симулька AI: Быстрый разговор...")
+        labels = g.SHOWN[-1].button_labels()
+        for label in ["Поговорить о погоде", "Обсудить интересы", "Спросить про хобби", "Спросить, о чём мечтает"]:
+            self.assertIn(label, labels)
+        g.click(g.ALEX, g.MIA, "Симулька AI: Память и заметки...")
+        self.assertIn("Черты характера (их знает ИИ):\nSnob and Hot-Headed", g.SHOWN[-1].body_text())
 
     def test_not_offered_to_autonomy_or_pets_or_objects(self):
         self.assertEqual(g.menu_labels(g.ALEX, g.MIA, source=g.InteractionSource.AUTONOMY), [])
@@ -253,7 +316,9 @@ class PlayTests(unittest.TestCase):
         g.click(g.ALEX, g.MIA, "Simulka AI: Quick Chat...")
         menu = g.SHOWN[-1]
         self.assertEqual(menu.button_labels(), ["Tell a joke", "Flirt", "Compliment", "Deep talk", "Gossip",
-                                                "Comfort", "Start an argument", "Ask about their day", "Cancel"])
+                                                "Comfort", "Start an argument", "Ask about their day",
+                                                "Talk about the weather", "Discuss interests", "Ask about hobbies",
+                                                "Ask what they dream about", "Cancel"])
         menu.press("Tell a joke")
         reply = self.wait_for_dialog(2)
         self.assertIn("Alex: Why did the chicken", reply.body_text())

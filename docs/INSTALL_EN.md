@@ -75,9 +75,9 @@ No card needed. Keep the key private, like a password.
 | Menu option | What happens |
 |---|---|
 | **Simulka AI: Talk…** | Type what your Sim says (the box fits a few lines). The other Sim answers in a window with their portrait and mood. Click **Reply** to keep talking, or **Close**. Both lines also appear in the messages at the top right, so you can scroll back through the conversation. |
-| **Simulka AI: Quick Chat…** | Pick *Tell a joke*, *Flirt*, *Compliment*, *Deep talk*, *Gossip*, *Comfort*, *Start an argument* or *Ask about their day*. The AI writes both lines. |
-| **Simulka AI: Memory & Notes…** | Shows what the AI knows about that Sim. Add a note it always remembers about them (*"is secretly afraid of the dark"*), a note for the whole save (*"everyone in town is a vampire"*), delete notes, undo the last exchange, or make them forget the conversation. Works on your own Sim too. |
-| **Simulka AI: Notes** | Shows your notes about that Sim in the blue window at the top right, with their portrait, plus the story notes for this save. Nothing to click through: it just shows them. Works on your own Sim too. |
+| **Simulka AI: Quick Chat…** | Pick *Tell a joke*, *Flirt*, *Compliment*, *Deep talk*, *Gossip*, *Comfort*, *Start an argument*, *Ask about their day*, *Talk about the weather*, *Discuss interests*, *Ask about hobbies* or *Ask what they dream about*. The AI writes both lines. |
+| **Simulka AI: Memory & Notes…** | Shows what the AI knows about that Sim, including the personality traits it read from the game. Add a note it always remembers about them (*"is secretly afraid of the dark"*), a note for the whole save (*"everyone in town is a vampire"*), delete notes, undo the last exchange, or make them forget the conversation. Works on your own Sim too. |
+| **Simulka AI: Notes** | Shows that Sim's traits and your notes about them in the blue window at the top right, with their portrait, plus the story notes for this save. Nothing to click through: it just shows them. Works on your own Sim too. |
 
 **Click your own Sim** → **Simulka AI: Memory & Notes…** to add or delete notes about your Sim, **Simulka AI: Notes** to read them in the top-right window, or **Simulka AI: Settings…** to change keys, change the language Sims speak, or check the connection.
 

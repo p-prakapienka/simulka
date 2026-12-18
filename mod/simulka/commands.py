@@ -10,7 +10,7 @@ HELP = (
     "Simulka AI: click a Sim and choose Simulka AI in the menu.\n"
     "Console backup:\n"
     "  chat <Name> <what your Sim says>\n"
-    "  chat.joke|flirt|compliment|deep|gossip|comfort|argue|ask <Name>\n"
+    "  chat.joke|flirt|compliment|deep|gossip|comfort|argue|ask|weather|interests|hobbies|dreams <Name>\n"
     "  chat.settings   chat.status   chat.test   chat.menu (re-add the menu)"
 )
 

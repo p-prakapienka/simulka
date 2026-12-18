@@ -10,7 +10,8 @@ GEMINI_URL = "aistudio.google.com/apikey"
 GROQ_URL = "console.groq.com/keys"
 ZAI_URL = "z.ai/manage-apikey/apikey-list"
 KEY_PAGES = {"gemini": ("Gemini", GEMINI_URL), "groq": ("Groq", GROQ_URL), "zai": ("Z.ai", ZAI_URL)}
-STYLES = ["joke", "flirt", "compliment", "deep", "gossip", "comfort", "argue", "ask"]
+STYLES = ["joke", "flirt", "compliment", "deep", "gossip", "comfort", "argue", "ask",
+          "weather", "interests", "hobbies", "dreams"]
 
 
 def has_ai():
@@ -144,11 +145,13 @@ def show_notes(actor_info, target_info):
     all_notes = ai.get_notes(game.save_id())
     sim_notes = all_notes.get("sims", {}).get(str(target_info.sim_id), [])
     world = all_notes.get("world", [])
+    traits = game.trait_names(target_info)
+    head = [t("traits_header"), traits, ""] if traits is not None else []
     if sim_notes:
-        for title, text in _note_messages(t("notes_title", **n), sim_notes):
-            game.notify(title, text, sim_info=target_info)
+        for i, (title, text) in enumerate(_note_messages(t("notes_title", **n), sim_notes)):
+            game.notify(title, game.lines(*((head if i == 0 else []) + [text])), sim_info=target_info)
     else:
-        game.notify(t("notes_title", **n), t("no_notes_hint", **n), sim_info=target_info)
+        game.notify(t("notes_title", **n), game.lines(*(head + [t("no_notes_hint", **n)])), sim_info=target_info)
     for title, text in _note_messages(t("world_notes_title"), world):
         game.notify(title, text)
 
@@ -201,7 +204,10 @@ def start_memory(actor_info, target_info):
     if notes["world"]:
         options.append((t("delete_world"), lambda: delete("world", t("delete_world_confirm"))))
     intro = t("memory_text_self", **n) if on_self else t("memory_text", **n)
-    game.show_choices(t("memory_title"), intro + "\n\n" + _notes_text(notes, n), options,
+    traits = game.trait_names(target_info)
+    text = (game.lines(intro, "", t("traits_header"), traits, "", _notes_text(notes, n)) if traits is not None
+            else intro + "\n\n" + _notes_text(notes, n))
+    game.show_choices(t("memory_title"), text, options,
                       cancel=t("close"), sim_info=target_info)
 
 

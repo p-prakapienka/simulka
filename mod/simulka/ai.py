@@ -26,6 +26,10 @@ STYLE_PROMPTS = {
     "argue": "{actor} picks an argument with {target} about something petty.",
     "comfort": "{actor} tries to comfort {target}.",
     "ask": "{actor} asks {target} how their day is going.",
+    "weather": "{actor} makes small talk with {target} about the weather and the season.",
+    "interests": "{actor} talks with {target} about their interests and what they are into lately.",
+    "hobbies": "{actor} asks {target} about their hobbies.",
+    "dreams": "{actor} asks {target} what they dream about in life.",
 }
 
 _lock = threading.RLock()

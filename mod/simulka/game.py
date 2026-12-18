@@ -80,12 +80,33 @@ def candidate_sims(exclude_id=None):
     return out
 
 
-def _traits(sim_info):
+def _trait_objects(sim_info):
     traits = _try(lambda: list(sim_info.trait_tracker.personality_traits), [])
     if not traits:
         traits = [t for t in _try(lambda: list(sim_info.get_traits()), [])
                   if "PERSONALITY" in str(_try(lambda: t.trait_type, ""))]
-    return [clean_name(t.__name__) for t in traits][:8]
+    return traits[:8]
+
+
+def _traits(sim_info):
+    return [clean_name(t.__name__) for t in _trait_objects(sim_info)]
+
+
+def trait_names(sim_info):
+    """The Sim's personality traits for the player to read (SIM-030): the game's own names, in the
+    game's language, as one localized string the game fills in ("Cheerful, Snob and Hot-Headed").
+    Falls back to the plain English names; None if the Sim has no traits."""
+    traits = _trait_objects(sim_info)
+    if not traits:
+        return None
+    try:
+        from sims4.localization import LocalizationHelperTuning
+        names = [n for n in (t.display_name(sim_info) for t in traits) if n is not None]
+        if names:
+            return LocalizationHelperTuning.get_comma_separated_list(*names)
+    except Exception as e:
+        core.log_error("trait names failed: %r" % (e,))
+    return ", ".join(clean_name(t.__name__) for t in traits)
 
 
 def _mood(sim_info):
@@ -301,7 +322,31 @@ def raw(text):
 
 
 def _factory(text):
-    return lambda *_, **__: raw(text)
+    if type(text) is str:
+        return lambda *_, **__: raw(text)
+    return lambda *_, **__: text   # already a localized string from lines()/trait_names()
+
+
+def lines(*parts):
+    """Join text parts with new lines. Plain text stays plain; if a part is a localized string from
+    the game (such as trait_names), the result is one localized string the game fills in."""
+    merged = []   # neighbouring plain parts become one ("" makes a blank line)
+    for p in parts:
+        if p is None:
+            continue
+        if type(p) is str and merged and type(merged[-1]) is str:
+            merged[-1] += "\n" + p
+        else:
+            merged.append(p)
+    if all(type(p) is str for p in merged):
+        return merged[0] if merged else ""
+    try:
+        from sims4.localization import LocalizationHelperTuning
+        return LocalizationHelperTuning.get_new_line_separated_strings(
+            *[raw(p) if type(p) is str else p for p in merged])
+    except Exception as e:
+        core.log_error("joining text failed: %r" % (e,))
+        return "\n\n".join(p for p in merged if type(p) is str)
 
 
 def _icon(sim_info):

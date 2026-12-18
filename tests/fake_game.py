@@ -63,10 +63,27 @@ class RawText(str):
     pass
 
 
+class LocalizedText(str):
+    """A string the game would build from pieces and fill in itself (names in the game's language)."""
+
+
+def _comma_list(*items):
+    # the game's own wording: "A and B", "A, B and C"
+    items = [str(i) for i in items]
+    return LocalizedText(items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1])
+
+
+def _new_lines(*items):
+    for i in items:
+        assert isinstance(i, (RawText, LocalizedText)), "the game only joins localized strings: %r" % (i,)
+    return LocalizedText("\n".join(items))
+
+
 _mod("sims4")
 _mod("sims4.commands", Command=Command, CommandType=CommandType, CheatOutput=lambda conn: OUTPUT.append)
 _mod("sims4.utils", flexmethod=flexmethod, classproperty=classproperty)
-_mod("sims4.localization", LocalizationHelperTuning=types.SimpleNamespace(get_raw_text=RawText))
+_mod("sims4.localization", LocalizationHelperTuning=types.SimpleNamespace(
+    get_raw_text=RawText, get_comma_separated_list=_comma_list, get_new_line_separated_strings=_new_lines))
 
 
 # ---------------------------------------------------------------- ui
@@ -332,8 +349,14 @@ _mod("zone", Zone=Zone)
 
 
 # ---------------------------------------------------------------- Sims
+# the names the game shows the player (its own text, not the internal trait name)
+TRAIT_DISPLAY = {"trait_Goofball": "Goofball", "trait_Snob": "Snob", "trait_HotHeaded": "Hot-Headed",
+                 "trait_Romantic": "Romantic"}
+
+
 def trait(name):
-    return type(name, (), {"trait_type": "TraitType.PERSONALITY"})
+    return type(name, (), {"trait_type": "TraitType.PERSONALITY",
+                           "display_name": staticmethod(lambda sim_info: LocalizedText(TRAIT_DISPLAY[name]))})
 
 
 Mood_Playful = type("Mood_Playful", (), {})
