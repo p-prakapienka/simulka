@@ -40,8 +40,9 @@ def start_quick(actor_info, target_info, nearby=True):
     if not has_ai():
         return need_key(actor_info)
     n = _names(actor_info, target_info)
+    styles = [s for s in STYLES if s != "flirt" or game.can_flirt(actor_info, target_info)]   # SIM-033
     options = [(t("style_" + style),
-                (lambda s=style: send(actor_info, target_info, s, "", nearby))) for style in STYLES]
+                (lambda s=style: send(actor_info, target_info, s, "", nearby))) for style in styles]
     game.show_choices(t("quick_title"), t("quick_text", **n), options, cancel=t("cancel"),
                       sim_info=target_info)
 
@@ -138,6 +139,19 @@ def _note_messages(title, items):
             for i, lines in enumerate(chunks)]
 
 
+def _about(sim_info):
+    """What the AI knows from the game, for the player to read: traits (SIM-030), then family and
+    close people (SIM-032). Parts for game.lines(), each block followed by a blank line."""
+    parts = []
+    traits = game.trait_names(sim_info)
+    if traits is not None:
+        parts += [t("traits_header"), traits, ""]
+    people = game.connection_lines(sim_info)
+    if people:
+        parts += [t("people_header")] + people + [""]
+    return parts
+
+
 def show_notes(actor_info, target_info):
     """SIM-018: show a Sim's notes in the blue window at the top right (the notification wall),
     with the Sim's portrait, so the player can read them without opening a menu."""
@@ -145,8 +159,7 @@ def show_notes(actor_info, target_info):
     all_notes = ai.get_notes(game.save_id())
     sim_notes = all_notes.get("sims", {}).get(str(target_info.sim_id), [])
     world = all_notes.get("world", [])
-    traits = game.trait_names(target_info)
-    head = [t("traits_header"), traits, ""] if traits is not None else []
+    head = _about(target_info)
     if sim_notes:
         for i, (title, text) in enumerate(_note_messages(t("notes_title", **n), sim_notes)):
             game.notify(title, game.lines(*((head if i == 0 else []) + [text])), sim_info=target_info)
@@ -204,9 +217,7 @@ def start_memory(actor_info, target_info):
     if notes["world"]:
         options.append((t("delete_world"), lambda: delete("world", t("delete_world_confirm"))))
     intro = t("memory_text_self", **n) if on_self else t("memory_text", **n)
-    traits = game.trait_names(target_info)
-    text = (game.lines(intro, "", t("traits_header"), traits, "", _notes_text(notes, n)) if traits is not None
-            else intro + "\n\n" + _notes_text(notes, n))
+    text = game.lines(*([intro, ""] + _about(target_info) + [_notes_text(notes, n)]))
     game.show_choices(t("memory_title"), text, options,
                       cancel=t("close"), sim_info=target_info)
 

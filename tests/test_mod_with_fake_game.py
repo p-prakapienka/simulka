@@ -222,6 +222,90 @@ class PlayTests(unittest.TestCase):
         g.click(g.ALEX, g.MIA, "Симулька AI: Память и заметки...")
         self.assertIn("Черты характера (их знает ИИ):\nSnob and Hot-Headed", g.SHOWN[-1].body_text())
 
+    # ------------------------------------------------------------ SIM-033
+    def quick_topics(self, actor, target):
+        g.click(actor, target, "Simulka AI: Quick Chat...")
+        return g.SHOWN[-1].button_labels()
+
+    def test_no_flirting_with_family(self):
+        """SIM-033: a mother and daughter don't get "Flirt"; everyone else still does."""
+        g.relate(g.LIN, g.MIA, [g.MOTHER], 80, bits_ba=[g.DAUGHTER])
+        g.relate(g.BELLA, g.MIA, [g.DAUGHTER], 70, bits_ba=[g.MOTHER])
+        self.assertNotIn("Flirt", self.quick_topics(g.BELLA, g.MIA))
+        self.assertNotIn("Flirt", self.quick_topics(g.MIA, g.BELLA))
+        labels = self.quick_topics(g.ALEX, g.MIA)
+        self.assertIn("Flirt", labels)
+        self.assertIn("Tell a joke", labels)
+
+    def test_family_found_by_labels_when_the_game_check_is_missing(self):
+        g.relate(g.BELLA, g.MIA, [g.DAUGHTER], 70, bits_ba=[g.MOTHER])
+        test = g.FakeSimInfo.incest_prevention_test
+        del g.FakeSimInfo.incest_prevention_test
+        try:
+            self.assertNotIn("Flirt", self.quick_topics(g.BELLA, g.MIA))
+        finally:
+            g.FakeSimInfo.incest_prevention_test = test
+
+    def test_no_flirting_with_children_or_between_teen_and_adult(self):
+        g.MIA.age.name = "CHILD"
+        self.assertNotIn("Flirt", self.quick_topics(g.ALEX, g.MIA))
+        g.MIA.age.name = "TEEN"
+        self.assertNotIn("Flirt", self.quick_topics(g.ALEX, g.MIA))
+        g.ALEX.age.name = "TEEN"
+        self.assertIn("Flirt", self.quick_topics(g.ALEX, g.MIA))   # two teens: the game allows it
+
+    # ------------------------------------------------------------ SIM-032
+    def mias_people(self):
+        g.relate(g.MIA, g.LIN, [g.DAUGHTER], 80, bits_ba=[g.MOTHER])
+        g.relate(g.MIA, g.BELLA, [g.ENEMY], -65)
+        g.relate(g.MIA, g.DOG, [g.ACQUAINTANCE], 10)     # barely knows: left out
+
+    def test_family_and_close_people_shown_to_the_player(self):
+        self.mias_people()
+        ai.clear_notes("7", "2")
+        g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
+        body = g.SHOWN[-1].body_text()
+        self.assertIn("Traits (the AI knows them):\nSnob and Hot-Headed\n\n"
+                      "Family and close people (the AI knows them):\nLin Chen: Daughter\nBella Goth: Enemy\n\n"
+                      "No notes about Mia yet.", body)
+        self.assertNotIn("Rex", body)
+        before = len(g.SHOWN)
+        g.click(g.ALEX, g.MIA, "Simulka AI: Notes")
+        self.assertIn("Family and close people (the AI knows them):\nLin Chen: Daughter\nBella Goth: Enemy",
+                      g.SHOWN[before].body_text())
+
+    def test_family_and_close_people_go_to_the_ai(self):
+        self.mias_people()
+        g.relate(g.ALEX, g.BELLA, [g.SPOUSE], 90)
+        g.click(g.ALEX, g.MIA, "Simulka AI: Quick Chat...")
+        g.SHOWN[-1].press("Gossip")
+        self.wait_for_dialog(len(g.SHOWN) + 1)
+        prompt = fake_ai.CALLS[-1][1]["messages"][1]["content"]
+        self.assertIn("family and close people: Lin Chen (family Daughter); Bella Goth (Enemy)", prompt)
+        self.assertIn("family and close people: Bella Goth (Married)", prompt)
+
+    def test_people_list_is_kept_short_family_first(self):
+        extra = [g.FakeSimInfo(100 + i, "Friend%d" % i, "Smith", []) for i in range(12)]
+        g.EVERYONE.extend(extra)
+        try:
+            for i, f in enumerate(extra):
+                g.relate(g.MIA, f, [g.GOOD_FRIENDS], 50 + i)
+            g.relate(g.MIA, g.LIN, [g.DAUGHTER], 45, bits_ba=[g.MOTHER])
+            from simulka import game
+            people = game.connections(g.MIA)
+            self.assertEqual(len(people), game.MAX_CONNECTIONS)
+            self.assertEqual(people[0]["name"], "Lin Chen")          # family first
+            self.assertEqual(people[1]["name"], "Friend11 Smith")    # then the closest
+        finally:
+            for f in extra:
+                g.EVERYONE.remove(f)
+
+    def test_family_in_russian(self):
+        settings.set_value("language", "Russian")
+        self.mias_people()
+        g.click(g.ALEX, g.MIA, "Симулька AI: Память и заметки...")
+        self.assertIn("Семья и близкие люди (их знает ИИ):\nLin Chen: Daughter", g.SHOWN[-1].body_text())
+
     def test_not_offered_to_autonomy_or_pets_or_objects(self):
         self.assertEqual(g.menu_labels(g.ALEX, g.MIA, source=g.InteractionSource.AUTONOMY), [])
         self.assertEqual(g.menu_labels(g.ALEX, g.DOG), [])
@@ -527,6 +611,9 @@ class PlayTests(unittest.TestCase):
         game._last_save.update(id=None, household=None)
 
     def tearDown(self):
+        g.RELATIONS.clear()
+        for sim in g.EVERYONE:
+            sim.age.name = "YOUNGADULT"
         g.SAVE_SLOT[0], g.HOUSEHOLD[0], g.GAME[0] = 7, 10, 0
         g.PersistenceService.FAIL[0] = False
         self.fresh_memory()

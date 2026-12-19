@@ -149,7 +149,11 @@ def _occult(sim_info):
     return "" if name in ("", "HUMAN", "None") else clean_name(name.title())
 
 
-def describe(sim_info):
+def _people(sim_info, exclude_id=None):
+    return "; ".join("%s (%s)" % (c["name"], ", ".join(c["labels"])) for c in connections(sim_info, exclude_id))
+
+
+def describe(sim_info, exclude_id=None):
     return {
         "id": str(sim_info.sim_id),
         "name": full_name(sim_info),
@@ -163,6 +167,7 @@ def describe(sim_info):
         "career": _career(sim_info),
         "occult": _occult(sim_info),
         "household": _try(lambda: sim_info.household.name, ""),
+        "people": _try(lambda: _people(sim_info, exclude_id), ""),
     }
 
 
@@ -189,6 +194,117 @@ def relationship(a_info, b_info):
     if names:
         rel["bits"] = names[:8]
     return rel
+
+
+# ----------------------------------------------------------------- family and relationships
+
+YOUNG_AGES = ("BABY", "INFANT", "TODDLER", "CHILD")
+MAX_CONNECTIONS = 8   # family members and other important people shown per Sim
+
+
+def _age(sim_info):
+    return _try(lambda: sim_info.age.name, "") or ""
+
+
+def _bit_name(bit):
+    return _try(lambda: bit.__name__, "") or ""
+
+
+def _all_bits(service, a_id, b_id):
+    return [b for b in _try(lambda: list(service.get_all_bits(a_id, target_sim_id=b_id)), []) if b is not None]
+
+
+def _shown_bits(service, a_id, b_id):
+    """The relationship labels the player can see between two Sims (Mother, Best Friends, Spouse...)."""
+    out = []
+    for bit in _all_bits(service, a_id, b_id):
+        name = clean_name(_bit_name(bit)).lower()
+        if not name or name.startswith(("hidden", "has met")) or not _try(lambda: bit.visible, True):
+            continue
+        out.append(bit)
+    return out
+
+
+def _is_family_bit(bit):
+    return bool(_try(lambda: bit.counts_as_incest, False)) or "family" in _bit_name(bit).lower()
+
+
+def _is_romantic_bit(bit):
+    return any(w in _bit_name(bit).lower() for w in ("romantic", "romance", "married", "spouse", "engaged"))
+
+
+def are_relatives(a_info, b_info):
+    """SIM-033: the game's own rule for 'these two can't be romantic because they are family'."""
+    test = getattr(a_info, "incest_prevention_test", None)
+    if test is not None:
+        try:
+            return not test(b_info)
+        except Exception as e:
+            core.log_error("family check failed: %r" % (e,))
+    import services
+    service = _try(lambda: services.relationship_service())
+    return service is not None and any(_is_family_bit(b) for b in _all_bits(service, a_info.sim_id, b_info.sim_id))
+
+
+def can_flirt(a_info, b_info):
+    """No flirting with relatives, with children, or between a teen and an adult."""
+    ages = (_age(a_info), _age(b_info))
+    if any(a in YOUNG_AGES for a in ages):
+        return False
+    if "TEEN" in ages and ages[0] != ages[1]:
+        return False
+    return not are_relatives(a_info, b_info)
+
+
+def connections(sim_info, exclude_id=None):
+    """SIM-032: the Sim's family and other important people (partner, close friends, enemies),
+    family first. Each: {"sim_info", "name", "labels" (plain names for the AI), "bits", "family"}."""
+    import services
+    service = _try(lambda: services.relationship_service())
+    if service is None:
+        return []
+    try:
+        from relationships.global_relationship_tuning import RelationshipGlobalTuning
+        track = RelationshipGlobalTuning.REL_INSPECTOR_TRACK
+    except Exception:
+        track = None
+    found = []
+    for other in _try(lambda: list(service.get_target_sim_infos(sim_info.sim_id)), []):
+        oid = _try(lambda: other.sim_id)
+        if other is None or oid in (None, sim_info.sim_id, exclude_id):
+            continue
+        bits = _shown_bits(service, sim_info.sim_id, oid)
+        family = any(_is_family_bit(b) for b in bits)
+        romantic = any(_is_romantic_bit(b) for b in bits)
+        score = _try(lambda: int(service.get_relationship_score(sim_info.sim_id, oid, track))) if track else None
+        if not bits or not (family or romantic or abs(score or 0) >= 40):
+            continue   # people they barely know are left out
+        rank = 0 if family else 1 if romantic else 2
+        found.append((rank, -abs(score or 0), full_name(other), {
+            "sim_info": other, "name": full_name(other), "family": family, "bits": bits,
+            "labels": [clean_name(_bit_name(b)) for b in bits][:3]}))
+    found.sort(key=lambda x: x[:3])
+    return [x[3] for x in found[:MAX_CONNECTIONS]]
+
+
+def connection_lines(sim_info):
+    """What the player reads: "Lucas Chen: Brother" per person, labels in the game's language."""
+    out = []
+    try:
+        from sims4.localization import LocalizationHelperTuning as L
+    except Exception:
+        L = None
+    for c in connections(sim_info):
+        line = None
+        if L is not None:
+            try:
+                names = [n for n in (b.display_name(sim_info, c["sim_info"]) for b in c["bits"][:3]) if n is not None]
+                if names:
+                    line = L.get_name_value_pair(raw(c["name"]), L.get_comma_separated_list(*names))
+            except Exception as e:
+                core.log_error("relationship names failed: %r" % (e,))
+        out.append(line if line is not None else "%s: %s" % (c["name"], ", ".join(c["labels"])))
+    return out
 
 
 def setting():
@@ -309,7 +425,8 @@ def chat_request(actor_info, target_info, style="talk", message="", nearby=True)
     ctx["relationship"] = relationship(actor_info, target_info)
     ctx["nearby"] = nearby
     return {"style": style, "message": message, "save_id": save_id(),
-            "actor": describe(actor_info), "target": describe(target_info), "context": ctx}
+            "actor": describe(actor_info, target_info.sim_id), "target": describe(target_info, actor_info.sim_id),
+            "context": ctx}
 
 
 # --------------------------------------------------------------------------

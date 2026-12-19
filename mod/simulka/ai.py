@@ -607,7 +607,7 @@ def describe_sim(s):
     bits = [("%s (%s)" % (s.get("name", "?"), who)) if who else s.get("name", "?")]
     for key, label in (("traits", "traits"), ("aspiration", "aspiration"), ("mood", "current mood"),
                        ("career", "career"), ("buffs", "feeling"), ("occult", "occult"),
-                       ("household", "household")):
+                       ("household", "household"), ("people", "family and close people")):
         value = s.get(key)
         if value:
             bits.append("%s: %s" % (label, ", ".join(value) if isinstance(value, list) else value))

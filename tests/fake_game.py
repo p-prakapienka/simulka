@@ -83,7 +83,8 @@ _mod("sims4")
 _mod("sims4.commands", Command=Command, CommandType=CommandType, CheatOutput=lambda conn: OUTPUT.append)
 _mod("sims4.utils", flexmethod=flexmethod, classproperty=classproperty)
 _mod("sims4.localization", LocalizationHelperTuning=types.SimpleNamespace(
-    get_raw_text=RawText, get_comma_separated_list=_comma_list, get_new_line_separated_strings=_new_lines))
+    get_raw_text=RawText, get_comma_separated_list=_comma_list, get_new_line_separated_strings=_new_lines,
+    get_name_value_pair=lambda name, value, comma_override=False: LocalizedText("%s: %s" % (name, value))))
 
 
 # ---------------------------------------------------------------- ui
@@ -391,19 +392,54 @@ class FakeSimInfo:
     def get_mood(self):
         return Mood_Playful
 
+    def incest_prevention_test(self, other):
+        # like the game: False when the two are family
+        bits = RELATIONS.get((self._sid, other._sid), ([], 0))[0]
+        return not any(getattr(b, "counts_as_incest", False) for b in bits)
+
 
 ALEX = FakeSimInfo(1, "Alex", "Rivera", ["trait_Goofball"])
 MIA = FakeSimInfo(2, "Mia", "Chen", ["trait_Snob", "trait_HotHeaded"], household_id=20)
 BELLA = FakeSimInfo(3, "Bella", "Goth", ["trait_Romantic"], household_id=30)
 DOG = FakeSimInfo(4, "Rex", "Rivera", [], human=False)
+LIN = FakeSimInfo(5, "Lin", "Chen", ["trait_Romantic"], household_id=40)   # Mia's mother, not on this lot
+EVERYONE = [ALEX, MIA, BELLA, DOG, LIN]
+
+
+def relbit(name, shown_as, family=False, visible=True):
+    """A relationship label as the game has it: internal name, its text for the player, family flag."""
+    return type(name, (), {"counts_as_incest": family, "visible": visible,
+                           "display_name": staticmethod(lambda sim, other, d=shown_as: LocalizedText(d))})
+
+
+GOOD_FRIENDS = relbit("RelationshipBit_GoodFriends", "Good Friends")
+HIDDEN_BIT = relbit("hidden_Thing", "hidden", visible=False)
+MOTHER = relbit("family_Mother", "Mother", family=True)
+DAUGHTER = relbit("family_Daughter", "Daughter", family=True)
+SPOUSE = relbit("romantic-Married", "Spouse")
+ENEMY = relbit("friendship-Enemy", "Enemy")
+ACQUAINTANCE = relbit("friendship-Acquaintances", "Acquaintances")
+
+# (sim, other) by base id -> (labels, friendship). Pairs not listed: good friends, 42.7, and
+# they don't show up among each other's family and close people. Tests fill this in.
+RELATIONS = {}
+
+
+def relate(a, b, bits_ab, score, bits_ba=None):
+    RELATIONS[(a._sid, b._sid)] = (bits_ab, score)
+    RELATIONS[(b._sid, a._sid)] = (bits_ba if bits_ba is not None else bits_ab, score)
 
 
 class FakeRelService:
     def get_relationship_score(self, a, b, track):
-        return 42.7
+        return RELATIONS.get((a % 1000, b % 1000), (None, 42.7))[1]
 
     def get_all_bits(self, a, target_sim_id=None):
-        return [type("RelationshipBit_GoodFriends", (), {}), type("hidden_Thing", (), {})]
+        r = RELATIONS.get((a % 1000, target_sim_id % 1000))
+        return list(r[0]) if r else [GOOD_FRIENDS, HIDDEN_BIT]
+
+    def get_target_sim_infos(self, sim_id):
+        return tuple(s for s in EVERYONE if (sim_id % 1000, s._sid) in RELATIONS)
 
 
 _mod("relationships")
