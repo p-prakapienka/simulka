@@ -2,6 +2,8 @@
 # Simulka AI: what happens after the player clicks a menu option.
 # Python 3.7 compatible (The Sims 4's Python).
 import os
+import random
+import time
 
 from simulka import ai, core, game, settings, version
 from simulka.texts import t
@@ -98,6 +100,77 @@ def show_reply(actor_info, target_info, resp, nearby=True):
     game.show_ok_cancel(title, format_reply(actor_info, target_info, resp), t("reply"), t("close"),
                         on_ok=lambda: start_talk(actor_info, target_info, nearby),
                         sim_info=target_info)
+
+
+# ----------------------------------------------------------------- thoughts (SIM-019)
+
+# How often thoughts come up by themselves: setting value -> real minutes between them
+THOUGHT_EVERY = {"off": None, "sometimes": 15, "often": 6}
+THOUGHT_CHOICES = ["off", "sometimes", "often"]
+_last_auto = [0.0]
+
+
+def thought_frequency():
+    value = str(settings.load().get("thoughts") or "sometimes").strip().lower()
+    return value if value in THOUGHT_EVERY else "sometimes"
+
+
+def show_thought(sim_info, quiet=False):
+    """Ask the AI what the Sim is thinking and show it in the top-right corner with their portrait.
+    quiet: thoughts that came up by themselves don't show errors (they're logged)."""
+    request = game.thought_request(sim_info)
+
+    def done(resp):
+        if not resp.get("ok"):
+            if quiet:
+                core.log_error("thought failed: %s" % resp.get("error"))
+            else:
+                game.show_ok(t("error_title"), t("no_thought", name=sim_info.first_name,
+                                                 error=resp.get("error", "?")), ok=t("ok"))
+            return
+        game.notify(t("thought_title", name=game.full_name(sim_info)), resp["thought"], sim_info=sim_info)
+
+    game.run_in_background(lambda: ai.think(request), done)
+
+
+def start_thought(actor_info, target_info):
+    """Menu: Simulka AI: Thoughts, on any Sim."""
+    if not has_ai():
+        return need_key(actor_info)
+    show_thought(target_info)
+
+
+def start_auto_thoughts():
+    """After a lot loads: thoughts of the household's Sims now and then, by themselves."""
+    _last_auto[0] = time.time()
+    game.start_thought_timer(auto_thought)
+
+
+def auto_thought():
+    """Runs every half hour of game time (never while paused); posts a thought when it's time."""
+    minutes = THOUGHT_EVERY[thought_frequency()]
+    if minutes is None or not has_ai():
+        return
+    from simulka import worker
+    if worker.has_pending() or time.time() - _last_auto[0] < minutes * 60:
+        return
+    sims = game.thinkers()
+    if not sims:
+        return
+    _last_auto[0] = time.time()
+    show_thought(random.choice(sims), quiet=True)
+
+
+def set_thoughts(value):
+    settings.set_value("thoughts", value)
+    game.notify(t("name"), t("thoughts_saved", value=t("thoughts_" + value)))
+
+
+def ask_thoughts():
+    current = thought_frequency()
+    options = [(t("thoughts_" + v), (lambda v=v: set_thoughts(v))) for v in THOUGHT_CHOICES]
+    game.show_choices(t("thoughts_title"), t("thoughts_pick", value=t("thoughts_" + current)),
+                      options, cancel=t("cancel"))
 
 
 # ----------------------------------------------------------------- memory
@@ -227,13 +300,15 @@ def start_memory(actor_info, target_info):
 def start_settings(actor_info=None):
     s = settings.load()
     order = " > ".join(p["name"] for p in ai.providers_from_settings(s)) or "-"
-    game.show_choices(t("settings_title"), t("settings_text", order=order, language=s.get("language"), version=version.label()),
+    game.show_choices(t("settings_title"), t("settings_text", order=order, language=s.get("language"),
+                                                      thoughts=t("thoughts_" + thought_frequency()), version=version.label()),
                       [(t("set_gemini"), lambda: ask_key("gemini")),
                        (t("set_groq"), lambda: ask_key("groq")),
                        (t("set_zai"), lambda: ask_key("zai")),
                        (t("free_turn_off") if settings.is_yes(s.get("use_free_server", "no"))
                         else t("free_turn_on"), toggle_free_server),
                        (t("set_language"), ask_language),
+                       (t("set_thoughts"), ask_thoughts),
                        (t("check"), check_connection),
                        (t("how_key"), lambda: game.show_ok(t("name"), t("how_text"), ok=t("ok")))],
                       cancel=t("close"))

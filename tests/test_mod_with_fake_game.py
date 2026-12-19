@@ -24,7 +24,7 @@ import fake_ai  # noqa: E402
 for _name in [m for m in sys.modules if m == "simulka" or m.startswith("simulka.")]:
     del sys.modules[_name]  # load fresh, with the fake game modules in place
 import simulka  # noqa: E402,F401  (runs the mod's __init__ like the game does)
-from simulka import ai, core, interactions, settings  # noqa: E402
+from simulka import ai, core, flows, game, interactions, settings  # noqa: E402
 
 core.set_mod_dir(MOD_DIR)
 
@@ -63,14 +63,14 @@ class PlayTests(unittest.TestCase):
     # ------------------------------------------------------------ menu
     def test_menu_on_other_sim_keeps_game_options(self):
         labels = g.menu_labels(g.ALEX, g.MIA)
-        self.assertEqual(labels, ["Simulka AI: Talk...", "Simulka AI: Quick Chat...",
+        self.assertEqual(labels, ["Simulka AI: Talk...", "Simulka AI: Quick Chat...", "Simulka AI: Thoughts",
                                   "Simulka AI: Memory & Notes...", "Simulka AI: Notes"])
         affs = g.pie_menu(g.ALEX, g.MIA)
         self.assertIn(g.VanillaSocial, affs)  # the game's own options are still there
 
     def test_menu_on_self_has_notes_and_settings(self):
-        self.assertEqual(g.menu_labels(g.ALEX, g.ALEX), ["Simulka AI: Memory & Notes...", "Simulka AI: Notes",
-                                                         "Simulka AI: Settings..."])
+        self.assertEqual(g.menu_labels(g.ALEX, g.ALEX), ["Simulka AI: Thoughts", "Simulka AI: Memory & Notes...",
+                                                         "Simulka AI: Notes", "Simulka AI: Settings..."])
 
     def test_notes_on_your_own_sim_and_shown_everywhere(self):
         ai.clear_notes("7", "world")
@@ -222,6 +222,126 @@ class PlayTests(unittest.TestCase):
         g.click(g.ALEX, g.MIA, "Симулька AI: Память и заметки...")
         self.assertIn("Черты характера (их знает ИИ):\nSnob and Hot-Headed", g.SHOWN[-1].body_text())
 
+    # ------------------------------------------------------------ SIM-019
+    def thought_window(self, before):
+        end = time.time() + 8
+        while time.time() < end:
+            g.run_timers()
+            news = [d for d in g.SHOWN[before:] if d.title_text().endswith(("thinks...", "думает..."))]
+            if news:
+                return news[-1]
+            time.sleep(0.03)
+        self.fail("no thought shown: %r" % [d.title_text() for d in g.SHOWN[before:]])
+
+    def test_thought_from_the_menu(self):
+        """SIM-019: the Sim's thought comes up in the top-right corner with their portrait."""
+        ai.clear_notes("7", "2")
+        ai.add_note("7", "2", "misses her mother")
+        g.relate(g.MIA, g.LIN, [g.DAUGHTER], 80, bits_ba=[g.MOTHER])
+        before = len(g.SHOWN)
+        g.click(g.ALEX, g.MIA, "Simulka AI: Thoughts")
+        shown = self.thought_window(before)
+        self.assertIsInstance(shown, g.UiDialogNotification)
+        self.assertEqual(shown.title_text(), "Mia Chen thinks...")
+        self.assertEqual(shown.body_text(), "Thought from gemini: I should call Mom.")
+        self.assertEqual(shown.icon[0], "icon")
+        messages = fake_ai.CALLS[-1][1]["messages"]
+        self.assertIn("inner thoughts", messages[0]["content"])
+        self.assertIn("Write the thought in English", messages[0]["content"])
+        for needle in ("Mia Chen", "Snob", "Lin Chen (family Daughter)", "misses her mother",
+                       "Painter's Loft", "18:05"):
+            self.assertIn(needle, messages[1]["content"])
+        self.assertEqual(ai.get_thoughts("7", "2")[-1], "Thought from gemini: I should call Mom.")
+
+        # the next one is asked not to repeat it, and a conversation with Mia knows what she thought
+        g.click(g.ALEX, g.MIA, "Simulka AI: Thoughts")
+        self.thought_window(len(g.SHOWN))
+        self.assertIn("RECENT THOUGHTS (think something new, don't repeat them): Thought from gemini",
+                      fake_ai.CALLS[-1][1]["messages"][1]["content"])
+        g.click(g.ALEX, g.MIA, "Simulka AI: Quick Chat...")
+        g.SHOWN[-1].press("Tell a joke")
+        self.wait_for_dialog(len(g.SHOWN) + 1)
+        self.assertIn("WHAT YOU (Mia Chen) HAVE BEEN THINKING LATELY: Thought from gemini: I should call Mom.",
+                      fake_ai.CALLS[-1][1]["messages"][1]["content"])
+
+    def test_thought_follows_recent_conversation(self):
+        ai.reset_pair("7", "1", "2")
+        ai.put_pair("7", "1", "2", {"summary": "They planned a trip to the beach.",
+                                    "log": [{"who": "Alex Rivera", "text": "Beach on Sunday?"}]})
+        g.click(g.ALEX, g.MIA, "Simulka AI: Thoughts")
+        self.thought_window(0)
+        prompt = fake_ai.CALLS[-1][1]["messages"][1]["content"]
+        self.assertIn("EARLIER: They planned a trip to the beach.", prompt)
+        self.assertIn("Alex Rivera: Beach on Sunday?", prompt)
+
+    def test_thought_on_your_own_sim_and_in_russian(self):
+        settings.set_value("language", "Russian")
+        g.click(g.ALEX, g.ALEX, "Симулька AI: Мысли")
+        shown = self.thought_window(0)
+        self.assertEqual(shown.title_text(), "Alex Rivera думает...")
+        self.assertIn("Write the thought in Russian", fake_ai.CALLS[-1][1]["messages"][0]["content"])
+
+    def test_thought_error_is_explained(self):
+        fake_ai.BEHAVIOUR.update({"gemini": "500", "groq": "500", "ollama": "500"})
+        g.click(g.ALEX, g.MIA, "Simulka AI: Thoughts")
+        shown = self.wait_for_dialog(1)
+        self.assertIn("Couldn't hear what Mia is thinking", shown.body_text())
+
+    def test_no_thoughts_menu_on_babies_or_pets(self):
+        g.MIA.age.name = "BABY"
+        self.assertNotIn("Simulka AI: Thoughts", g.menu_labels(g.ALEX, g.MIA))
+        self.assertNotIn("Simulka AI: Thoughts", g.menu_labels(g.ALEX, g.DOG))
+
+    def test_thoughts_come_up_by_themselves(self):
+        flows.auto_thought()                      # just loaded: too early
+        g.run_timers()
+        self.assertEqual(fake_ai.CALLS, [])
+        flows._last_auto[0] = time.time() - 16 * 60   # "sometimes" = every 15 minutes
+        flows.auto_thought()
+        shown = self.thought_window(0)
+        self.assertEqual(shown.title_text(), "Alex Rivera thinks...")   # the household's human on the lot
+        calls = len(fake_ai.CALLS)
+        flows.auto_thought()                      # and then not again right away
+        self.assertEqual(len(fake_ai.CALLS), calls)
+
+    def test_thoughts_by_themselves_runs_on_game_time_after_each_load(self):
+        g.load_zone()
+        timers = [a for a in g.ALARMS if a.active and a.cb.__name__ == "tick" and a.cb.__module__ == "simulka.game"]
+        self.assertEqual(len(timers), 1)          # the one from the last load only
+        flows._last_auto[0] = time.time() - 16 * 60
+        timers[0].cb(timers[0])
+        self.thought_window(0)
+
+    def test_thoughts_by_themselves_can_be_off_or_often(self):
+        g.click(g.ALEX, g.ALEX, "Simulka AI: Settings...")
+        self.assertIn("Thoughts by themselves: Sometimes (about every 15 minutes)", g.SHOWN[-1].body_text())
+        g.SHOWN[-1].press("Thoughts by themselves...")
+        g.SHOWN[-1].press("Often (about every 6 minutes)")
+        self.assertEqual(settings.load()["thoughts"], "often")
+        self.assertIn("thoughts = often", open(settings.path(), encoding="utf-8").read())
+        flows._last_auto[0] = time.time() - 7 * 60
+        flows.auto_thought()
+        self.thought_window(0)
+
+        settings.set_value("thoughts", "off")
+        del g.SHOWN[:], fake_ai.CALLS[:]
+        flows._last_auto[0] = 0
+        flows.auto_thought()
+        g.run_timers()
+        self.assertEqual(fake_ai.CALLS, [])
+
+    def test_thoughts_by_themselves_fail_quietly(self):
+        fake_ai.BEHAVIOUR.update({"gemini": "500", "groq": "500", "ollama": "500"})
+        flows._last_auto[0] = 0
+        flows.auto_thought()
+        end = time.time() + 8
+        while game.worker.has_pending() and time.time() < end:
+            g.run_timers()
+            time.sleep(0.03)
+        g.run_timers()
+        self.assertEqual(g.SHOWN, [])             # no error window popping up during play
+        self.assertIn("thought failed", open(os.path.join(core.data_dir(), "errors.log"), encoding="utf-8").read())
+
     # ------------------------------------------------------------ SIM-033
     def quick_topics(self, actor, target):
         g.click(actor, target, "Simulka AI: Quick Chat...")
@@ -365,7 +485,7 @@ class PlayTests(unittest.TestCase):
         g.SHOWN[-1].type_and_ok("Sure, let's go.")
         self.wait_for_dialog(8)
         self.assertIn("Hey, want to paint?", fake_ai.CALLS[-1][1]["messages"][1]["content"])  # memory
-        self.assertFalse(any(a.active for a in g.ALARMS))  # timer stops when idle
+        self.assertIsNone(game._alarm[0])  # the answer timer stops when idle
 
     def test_russian_reply_is_fully_translated(self):
         settings.set_value("language", "Russian")
@@ -612,6 +732,7 @@ class PlayTests(unittest.TestCase):
 
     def tearDown(self):
         g.RELATIONS.clear()
+        flows._last_auto[0] = time.time()
         for sim in g.EVERYONE:
             sim.age.name = "YOUNGADULT"
         g.SAVE_SLOT[0], g.HOUSEHOLD[0], g.GAME[0] = 7, 10, 0

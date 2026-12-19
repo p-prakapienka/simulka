@@ -12,6 +12,7 @@ DEFAULTS = {
     "zai_key": "",
     "use_free_server": "no",
     "language": "English",
+    "thoughts": "sometimes",
     "use_ollama": "yes",
     "gemini_model": "gemini-3.1-flash-lite",
     "groq_model": "openai/gpt-oss-20b",
@@ -55,6 +56,10 @@ use_free_server = {use_free_server}
 
 # Language your Sims speak, e.g. English, Russian, Polish, Spanish
 language = {language}
+
+# Sims' thoughts in the top-right corner, by themselves:
+# off, sometimes (about every 15 minutes of play), often (about every 6 minutes)
+thoughts = {thoughts}
 
 # Offline backup on your own PC with Ollama (optional, see the guide).
 # yes = use it if Ollama is installed, no = never use it

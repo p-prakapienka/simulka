@@ -429,6 +429,33 @@ def chat_request(actor_info, target_info, style="talk", message="", nearby=True)
             "context": ctx}
 
 
+def thought_request(sim_info):
+    """SIM-019: what the AI needs to write a Sim's thought."""
+    return {"save_id": save_id(), "sim": describe(sim_info), "context": setting()}
+
+
+NO_THOUGHTS_AGES = ("BABY", "INFANT")
+
+
+def can_think(sim_info):
+    return is_human(sim_info) and _age(sim_info) not in NO_THOUGHTS_AGES
+
+
+def thinkers():
+    """Sims whose thoughts may come up by themselves: the player's household, on the current lot."""
+    import services
+    out = []
+    household = _try(lambda: services.active_household())
+    for si in _try(lambda: list(household.sim_info_gen()), []) if household is not None else []:
+        if sim_instance(si) is not None and can_think(si):
+            out.append(si)
+    if not out:
+        active = _try(active_sim_info)
+        if active is not None and can_think(active):
+            out.append(active)
+    return out
+
+
 # --------------------------------------------------------------------------
 # UI: notifications and dialogs
 # --------------------------------------------------------------------------
@@ -699,6 +726,28 @@ def ensure_polling():
     except Exception as e:
         core.log_error("real-time alarm unavailable (%r); using game-time alarm" % (e,))
         _alarm[0] = alarms.add_alarm(_owner, clock.interval_in_sim_minutes(1), _tick, repeating=True)
+
+
+_thought_alarm = [None]
+THOUGHT_CHECK_SIM_MINUTES = 30   # game time: stops while the game is paused or in Build mode
+
+
+def start_thought_timer(on_tick):
+    """SIM-019: call on_tick() now and then while the game runs. Started again after each load."""
+    import alarms
+    import clock
+    if _thought_alarm[0] is not None:
+        _try(lambda: alarms.cancel_alarm(_thought_alarm[0]))
+        _thought_alarm[0] = None
+
+    def tick(*_):
+        try:
+            on_tick()
+        except Exception as e:
+            core.log_error("thought timer failed: %r" % (e,))
+
+    _thought_alarm[0] = alarms.add_alarm(_owner, clock.interval_in_sim_minutes(THOUGHT_CHECK_SIM_MINUTES),
+                                         tick, repeating=True)
 
 
 def run_in_background(job, on_done):

@@ -288,6 +288,23 @@ class ChatTests(Base):
         self.assertEqual((r["reply"], r["mood"], r["action"]), ("Hey", "angry", "high_five"))
 
 
+class ThoughtTests(unittest.TestCase):
+    def test_parse_thought_variants(self):
+        p = ai.parse_thought
+        self.assertEqual(p('{"thought": "I need a nap.", "mood": "Bored"}'), {"thought": "I need a nap.", "mood": "bored"})
+        self.assertEqual(p('```json\n{"thought": "\u00abHmm.\u00bb", "mood": "weird"}\n```'), {"thought": "Hmm.", "mood": "fine"})
+        self.assertEqual(p('Sure! {"thought": "Pizza tonight?"}')["thought"], "Pizza tonight?")
+        self.assertEqual(p('"Just plain words."'), {"thought": "Just plain words.", "mood": "fine"})
+        self.assertEqual(p('{"mood": "sad"}')["thought"], "")
+
+    def test_only_the_last_thoughts_are_kept(self):
+        core.set_mod_dir(tempfile.mkdtemp())
+        for i in range(10):
+            ai.add_thought("s1", 5, "t%d" % i)
+        self.assertEqual(ai.get_thoughts("s1", "5"), ["t4", "t5", "t6", "t7", "t8", "t9"])
+        self.assertEqual(ai.get_thoughts("s1", "6"), [])
+
+
 class WorkerTests(unittest.TestCase):
     def test_background_and_fallback(self):
         got = []

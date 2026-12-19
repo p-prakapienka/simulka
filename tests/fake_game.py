@@ -452,6 +452,7 @@ HOUSEHOLD = [10]  # the household the player controls in the loaded game
 _mod("services",
      active_sim_info=lambda: ALEX,
      active_household_id=lambda: HOUSEHOLD[0],
+     active_household=lambda: types.SimpleNamespace(sim_info_gen=lambda: iter([ALEX, DOG])),
      sim_info_manager=lambda: types.SimpleNamespace(
          get_all=lambda: [ALEX, MIA, BELLA, DOG],
          instanced_sims_gen=lambda: iter([ALEX.sim, MIA.sim, DOG.sim])),

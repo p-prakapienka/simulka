@@ -48,7 +48,10 @@ class FakeAI(BaseHTTPRequestHandler):
         if mode == "400json" and "response_format" in body:
             return self._send(400, {"error": "response_format not supported"})
         user = body["messages"][-1]["content"]
-        if "Summarize" in user:
+        system = body["messages"][0]["content"] if len(body["messages"]) > 1 else ""
+        if "inner thoughts" in system and mode not in ("plain",):
+            content = json.dumps({"thought": "Thought from %s: I should call Mom." % name, "mood": "sad"})
+        elif "Summarize" in user:
             content = "They are old friends who joke a lot."
         elif mode == "plain":
             content = "Oh, hi! Nice to see you."

@@ -101,6 +101,21 @@ def _build_classes():
         def simulka_open(self, actor_info, target_info):
             flows.show_notes(actor_info, target_info)
 
+    class SimulkaThoughts(SimulkaInteraction):
+        guid64 = 0x53696D756C6B6106
+        MENU_KEY = "menu_thoughts"
+        ON_SELF = None   # SIM-019: what any Sim is thinking, your own included
+
+        @classmethod
+        def _test(cls, target, context, **kwargs):
+            result = super()._test(target, context, **kwargs)
+            if result and not game.can_think(target.sim_info):
+                return TestResult(False, "Simulka: too young to think out loud")
+            return result
+
+        def simulka_open(self, actor_info, target_info):
+            flows.start_thought(actor_info, target_info)
+
     class SimulkaSettings(SimulkaInteraction):
         guid64 = 0x53696D756C6B6104
         MENU_KEY = "menu_settings"
@@ -110,7 +125,7 @@ def _build_classes():
         def simulka_open(self, actor_info, target_info):
             flows.start_settings(actor_info)
 
-    _classes.extend([SimulkaTalk, SimulkaQuick, SimulkaMemory, SimulkaNotes, SimulkaSettings])
+    _classes.extend([SimulkaTalk, SimulkaQuick, SimulkaThoughts, SimulkaMemory, SimulkaNotes, SimulkaSettings])
     return _classes
 
 
@@ -173,6 +188,10 @@ def _install_zone_hook():
                 flows.announce_version()
             except Exception as e:
                 core.log_error("version notice failed: %r" % (e,))
+            try:
+                flows.start_auto_thoughts()   # SIM-019
+            except Exception as e:
+                core.log_error("thoughts timer failed: %r" % (e,))
             return result
 
         Zone.on_loading_screen_animation_finished = on_loading_screen_animation_finished

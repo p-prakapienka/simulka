@@ -76,15 +76,17 @@ No card needed. Keep the key private, like a password.
 |---|---|
 | **Simulka AI: Talk…** | Type what your Sim says (the box fits a few lines). The other Sim answers in a window with their portrait and mood. Click **Reply** to keep talking, or **Close**. Both lines also appear in the messages at the top right, so you can scroll back through the conversation. |
 | **Simulka AI: Quick Chat…** | Pick *Tell a joke*, *Flirt*, *Compliment*, *Deep talk*, *Gossip*, *Comfort*, *Start an argument*, *Ask about their day*, *Talk about the weather*, *Discuss interests*, *Ask about hobbies* or *Ask what they dream about*. The AI writes both lines. *Flirt* is only offered where the game would allow it: not between relatives, not with children, and not between a teen and an adult. |
+| **Simulka AI: Thoughts** | Shows what that Sim is thinking right now in the top-right corner, with their portrait. The AI writes the thought from their mood, traits, family, your notes and their recent conversations, and Sims remember what they thought when they talk next. Works on your own Sim too. |
 | **Simulka AI: Memory & Notes…** | Shows what the AI knows about that Sim, including the personality traits it read from the game and their family and close people (spouse, parents, children, best friends, enemies) with how they are related. The AI knows these too, so Sims talk about their real family and friends. Add a note it always remembers about them (*"is secretly afraid of the dark"*), a note for the whole save (*"everyone in town is a vampire"*), delete notes, undo the last exchange, or make them forget the conversation. Works on your own Sim too. |
 | **Simulka AI: Notes** | Shows that Sim's traits, family and close people, and your notes about them in the blue window at the top right, with their portrait, plus the story notes for this save. Nothing to click through: it just shows them. Works on your own Sim too. |
 
-**Click your own Sim** → **Simulka AI: Memory & Notes…** to add or delete notes about your Sim, **Simulka AI: Notes** to read them in the top-right window, or **Simulka AI: Settings…** to change keys, change the language Sims speak, or check the connection.
+**Click your own Sim** → **Simulka AI: Memory & Notes…** to add or delete notes about your Sim, **Simulka AI: Notes** to read them in the top-right window, or **Simulka AI: Settings…** to change keys, change the language Sims speak, set how often thoughts come up by themselves, or check the connection.
 
 **Good to know**
 
 * Sims remember earlier conversations, separately for each pair of Sims and each save.
 * Pick the language Sims speak in Settings → **Language Sims speak…**: **English** or **Русский (Russian)**. With Russian, the Simulka AI menus switch to Russian too.
+* Your household's Sims also share a thought by themselves now and then (about every 15 minutes of play), only while the game is running, not when it's paused. Change it in Settings → **Thoughts by themselves…**: *Off*, *Sometimes* or *Often* (about every 6 minutes). Each thought is one AI reply from your daily free limit.
 * Sometimes a reply comes with a gesture, like *(Mia wants to hug)*. For now it's only text.
 * The free plan gives a few hundred replies a day and resets daily.
 * Pets don't talk.

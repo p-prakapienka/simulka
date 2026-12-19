@@ -597,6 +597,54 @@ def clear_notes(save_id, sim_id):
 
 
 # --------------------------------------------------------------------------
+# Thoughts (SIM-019): the last few of each Sim's, so they don't repeat and conversations
+# can follow on from them
+# --------------------------------------------------------------------------
+
+THOUGHTS_KEPT = 6
+
+
+def _thoughts_path(save_id):
+    return os.path.join(_save_dir(save_id), "thoughts.json")
+
+
+def get_thoughts(save_id, sim_id):
+    with _lock:
+        return list(_read_json(_thoughts_path(save_id), {}).get(str(sim_id), []))
+
+
+def add_thought(save_id, sim_id, text):
+    with _lock:
+        data = _read_json(_thoughts_path(save_id), {})
+        items = data.get(str(sim_id), []) + [text]
+        data[str(sim_id)] = items[-THOUGHTS_KEPT:]
+        _write_json(_thoughts_path(save_id), data)
+
+
+def recent_talks(save_id, sim_id, pairs=3, lines=4):
+    """The Sim's most recent conversations: (summary, last lines) of up to `pairs` of them."""
+    folder = _save_dir(save_id)
+    me = _safe(sim_id)
+    found = []
+    with _lock:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            return []
+        for name in names:
+            m = re.match(r"pair_(.+)_(.+)\.json$", name)
+            if m and me in m.groups():
+                path = os.path.join(folder, name)
+                found.append((os.path.getmtime(path), path))
+        out = []
+        for _, path in sorted(found, reverse=True)[:pairs]:
+            pair = _read_json(path, {"summary": "", "log": []})
+            out.append((pair.get("summary") or "",
+                        ["%s: %s" % (e.get("who"), e.get("text")) for e in pair.get("log", [])[-lines:]]))
+        return out
+
+
+# --------------------------------------------------------------------------
 # Prompts
 # --------------------------------------------------------------------------
 
@@ -614,7 +662,7 @@ def describe_sim(s):
     return "; ".join(bits)
 
 
-def build_messages(req, pair, notes, language="English", recent_lines=14):
+def build_messages(req, pair, notes, language="English", recent_lines=14, thoughts=None):
     actor = req.get("actor") or {}
     target = req.get("target") or {}
     ctx = req.get("context") or {}
@@ -660,6 +708,8 @@ def build_messages(req, pair, notes, language="English", recent_lines=14):
             sim_notes.append("%s: %s" % (sim.get("name"), n))
     if sim_notes:
         lines.append("NOTES about the characters: " + " | ".join(sim_notes))
+    if thoughts:
+        lines.append("WHAT YOU (%s) HAVE BEEN THINKING LATELY: " % tn + " | ".join(thoughts[-3:]))
     if pair.get("summary"):
         lines.append("WHAT HAPPENED BEFORE between them: " + pair["summary"])
     recent = pair.get("log", [])[-recent_lines:]
@@ -711,6 +761,84 @@ def _summarize(provs, pair, an, tn, old_entries):
     return text.strip()
 
 
+def build_thought_messages(req, notes, talks, thoughts, language="English"):
+    """SIM-019: one short inner thought of a Sim, from their mood, feelings, traits, family,
+    the player's notes and their recent conversations."""
+    sim = req.get("sim") or {}
+    ctx = req.get("context") or {}
+    name = sim.get("name", "Someone")
+    system = (
+        "You write the inner thoughts of characters in a life-simulation game. "
+        "Write one private thought that {name} is thinking right now, in the first person, "
+        "the way someone with {name}'s traits, age, mood and life would think it: "
+        "1 or 2 short sentences, casual, specific to their life, no narration, no emojis, "
+        "no quotation marks. It can be about how they feel, someone they know, something that "
+        "happened, a worry, a wish or a plan. "
+        "Never mention being an AI, a game, players or Sims as a game concept. "
+        "Write the thought in {lang}.\n"
+        "Answer ONLY with a JSON object with these keys:\n"
+        '  "thought": the thought,\n'
+        '  "mood": {name}\'s mood, one of: {moods}.'
+    ).format(name=name, lang=language, moods=", ".join(MOODS))
+    lines = ["CHARACTER: " + describe_sim(sim)]
+    where = ["%s: %s" % (k, ctx[k]) for k in ("location", "world", "time", "weekday", "season") if ctx.get(k)]
+    if where:
+        lines.append("SETTING: " + "; ".join(where))
+    if notes.get("world"):
+        lines.append("STORY NOTES for this save: " + " | ".join(notes["world"]))
+    mine = notes.get("sims", {}).get(str(sim.get("id")), [])
+    if mine:
+        lines.append("NOTES about %s: " % name + " | ".join(mine))
+    for summary, recent in talks:
+        if summary:
+            lines.append("EARLIER: " + summary)
+        if recent:
+            lines.append("A RECENT CONVERSATION:\n" + "\n".join("  " + x for x in recent))
+    if thoughts:
+        lines.append("RECENT THOUGHTS (think something new, don't repeat them): " + " | ".join(thoughts))
+    lines.append("\nWhat is %s thinking right now? JSON only." % name)
+    return [{"role": "system", "content": system}, {"role": "user", "content": "\n".join(lines)}]
+
+
+def parse_thought(text):
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
+    data = None
+    for candidate in (cleaned, (re.search(r"\{.*\}", cleaned, re.S) or [None])[0]):
+        if candidate:
+            try:
+                data = json.loads(candidate)
+                break
+            except ValueError:
+                data = None
+    if not isinstance(data, dict):
+        thought, mood = cleaned, "fine"
+    else:
+        thought = str(data.get("thought") or data.get("reply") or data.get("text") or "")
+        mood = str(data.get("mood") or "fine").strip().lower()
+    thought = thought.strip().strip('"\u201c\u201d\u00ab\u00bb').strip()
+    return {"thought": thought, "mood": mood if mood in MOODS else "fine"}
+
+
+def think(req):
+    """SIM-019, from a background thread: {"ok", "thought", "mood"} or {"ok": False, "error"}."""
+    s = settings.load()
+    provs = providers_from_settings(s)
+    save_id = req.get("save_id", "default")
+    sim_id = (req.get("sim") or {}).get("id")
+    messages = build_thought_messages(req, get_notes(save_id), recent_talks(save_id, sim_id),
+                                      get_thoughts(save_id, sim_id), language=s.get("language") or "English")
+    try:
+        text, used = CHAIN.complete(provs, messages)
+    except ProviderError as e:
+        return {"ok": False, "error": str(e)}
+    out = parse_thought(text)
+    if not out["thought"]:
+        return {"ok": False, "error": "empty answer"}
+    add_thought(save_id, sim_id, out["thought"])
+    out.update({"ok": True, "provider": used})
+    return out
+
+
 # --------------------------------------------------------------------------
 # The one call the game makes (from a background thread)
 # --------------------------------------------------------------------------
@@ -723,7 +851,8 @@ def chat(req):
     a, b = actor.get("id"), target.get("id")
     an, tn = actor.get("name", "?"), target.get("name", "?")
     pair = get_pair(save_id, a, b)
-    messages = build_messages(req, pair, get_notes(save_id), language=s.get("language") or "English")
+    messages = build_messages(req, pair, get_notes(save_id), language=s.get("language") or "English",
+                              thoughts=get_thoughts(save_id, b))
     try:
         text, used = CHAIN.complete(provs, messages)
     except ProviderError as e:

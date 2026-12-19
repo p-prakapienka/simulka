@@ -8,6 +8,7 @@ EN = {
     "menu_quick": "Simulka AI: Quick Chat...",
     "menu_memory": "Simulka AI: Memory & Notes...",
     "menu_notes": "Simulka AI: Notes",
+    "menu_thoughts": "Simulka AI: Thoughts",
     "menu_settings": "Simulka AI: Settings...",
 
     "talk_title": "{actor} to {target}",
@@ -69,7 +70,7 @@ EN = {
     "nothing_forget": "There was nothing to forget.",
 
     "settings_title": "Simulka AI Settings",
-    "settings_text": "AI order: {order}\nLanguage: {language}\n\nSimulka AI version {version}",
+    "settings_text": "AI order: {order}\nLanguage: {language}\nThoughts by themselves: {thoughts}\n\nSimulka AI version {version}",
     "loaded": "Simulka AI {version} is ready. Click a Sim to chat.",
     "migrated": "Simulka AI (formerly SimChatter) brought over your AI keys and your Sims' memories.",
     "moved_data": ("Simulka AI moved your keys and your Sims' memories to "
@@ -85,6 +86,15 @@ EN = {
     "free_on": "Free server on: Sims can talk without a key. It answers a few messages a minute.",
     "free_off": "Free server off.",
     "set_language": "Language Sims speak...",
+    "set_thoughts": "Thoughts by themselves...",
+    "thoughts_title": "Thoughts",
+    "thoughts_pick": ("How often should your Sims' thoughts come up by themselves in the top-right corner? "
+                      "Only Sims of your household who are on the lot, and never while the game is paused. "
+                      "You can always click a Sim > Simulka AI: Thoughts.\nNow: {value}"),
+    "thoughts_off": "Off",
+    "thoughts_sometimes": "Sometimes (about every 15 minutes)",
+    "thoughts_often": "Often (about every 6 minutes)",
+    "thoughts_saved": "Thoughts by themselves: {value}",
     "check": "Check connection",
     "how_key": "How to get a free key",
     "key_title": "{name} key",
@@ -114,6 +124,8 @@ EN = {
     "name": "Simulka AI",
     "error_title": "Simulka AI",
     "no_answer": "{target} couldn't answer: {error}",
+    "thought_title": "{name} thinks...",
+    "no_thought": "Couldn't hear what {name} is thinking: {error}",
 
     # reply window: moods and gestures chosen by the AI
     "reply_title": "{name} ({mood})",
@@ -150,6 +162,7 @@ RU = {
     "menu_quick": "Симулька AI: Быстрый разговор...",
     "menu_memory": "Симулька AI: Память и заметки...",
     "menu_notes": "Симулька AI: Заметки",
+    "menu_thoughts": "Симулька AI: Мысли",
     "menu_settings": "Симулька AI: Настройки...",
 
     "talk_title": "{actor} — {target}",
@@ -211,7 +224,7 @@ RU = {
     "nothing_forget": "Забывать нечего.",
 
     "settings_title": "Настройки Симульки AI",
-    "settings_text": "Порядок ИИ: {order}\nЯзык: {language}\n\nВерсия Симульки AI: {version}",
+    "settings_text": "Порядок ИИ: {order}\nЯзык: {language}\nМысли сами по себе: {thoughts}\n\nВерсия Симульки AI: {version}",
     "loaded": "Симулька AI {version} готова. Нажмите на сима, чтобы поговорить.",
     "migrated": "Симулька AI (бывший SimChatter) перенесла ваши ключи ИИ и память симов.",
     "moved_data": ("Симулька AI перенесла ваши ключи и память симов в папку "
@@ -227,6 +240,15 @@ RU = {
     "free_on": "Бесплатный сервер включён: симы могут говорить без ключа. Он отвечает на несколько сообщений в минуту.",
     "free_off": "Бесплатный сервер отключён.",
     "set_language": "Язык, на котором говорят симы...",
+    "set_thoughts": "Мысли сами по себе...",
+    "thoughts_title": "Мысли",
+    "thoughts_pick": ("Как часто мысли ваших симов должны сами появляться в правом верхнем углу? "
+                      "Только симы вашей семьи, которые сейчас на участке, и никогда — пока игра на паузе. "
+                      "Мысли всегда можно узнать: нажмите на сима → «Симулька AI: Мысли».\nСейчас: {value}"),
+    "thoughts_off": "Выключено",
+    "thoughts_sometimes": "Иногда (примерно раз в 15 минут)",
+    "thoughts_often": "Часто (примерно раз в 6 минут)",
+    "thoughts_saved": "Мысли сами по себе: {value}",
     "check": "Проверить подключение",
     "how_key": "Как получить бесплатный ключ",
     "key_title": "Ключ {name}",
@@ -256,6 +278,8 @@ RU = {
     "name": "Симулька AI",
     "error_title": "Симулька AI",
     "no_answer": "{target} не может ответить: {error}",
+    "thought_title": "{name} думает...",
+    "no_thought": "Не получилось узнать, о чём думает {name}: {error}",
 
     # окно ответа: настроение и жест, которые выбрал ИИ
     "reply_title": "{name} ({mood} настроение)",
