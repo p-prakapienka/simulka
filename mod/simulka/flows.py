@@ -89,12 +89,22 @@ def post_to_wall(actor_info, target_info, resp):
     game.notify(game.full_name(target_info), text, sim_info=target_info, speech=True)
 
 
+def show_bubbles(actor_info, target_info, resp, nearby=True):
+    """SIM-007: each line also in a speech bubble above the Sim who says it (when they're here)."""
+    if not nearby:
+        return
+    if resp.get("actor_line"):
+        game.show_bubble(actor_info, resp["actor_line"], "speech")
+    game.show_bubble(target_info, resp.get("reply", "..."), "speech")
+
+
 def show_reply(actor_info, target_info, resp, nearby=True):
     if not resp.get("ok"):
         game.show_ok(t("error_title"), t("no_answer", target=target_info.first_name,
                                          error=resp.get("error", "?")), ok=t("ok"))
         return
     post_to_wall(actor_info, target_info, resp)
+    show_bubbles(actor_info, target_info, resp, nearby)
     mood = resp.get("mood", "fine")
     title = t("reply_title", name=game.full_name(target_info), mood=t("mood_" + mood))
     game.show_ok_cancel(title, format_reply(actor_info, target_info, resp), t("reply"), t("close"),
@@ -129,6 +139,7 @@ def show_thought(sim_info, quiet=False):
                                                  error=resp.get("error", "?")), ok=t("ok"))
             return
         game.notify(t("thought_title", name=game.full_name(sim_info)), resp["thought"], sim_info=sim_info)
+        game.show_bubble(sim_info, resp["thought"], "thought")   # SIM-034: and in a cloud above the head
 
     game.run_in_background(lambda: ai.think(request), done)
 

@@ -537,6 +537,102 @@ def notify(title, text, sim_info=None, speech=False):
         core.log_error("notify failed: %r" % (e,))
 
 
+# --------------------------------------------------------------------------
+# Bubbles above a Sim's head (SIM-007 speech, SIM-034 thoughts)
+# --------------------------------------------------------------------------
+# The text travels in the game's own SetSimHeadline message (a LocalizedString, so any text
+# and language gets through). Our Simulka_UI.package patches the game's ObjectBoundElements
+# movie: its SimHeadline element spots BUBBLE_MARKER, draws a bubble instead of the subtitle,
+# pins it to the Sim with the game's BindDisplayObject service, and confirms with the
+# "simulka.bubble_ack" command. No confirmation in time (no package, another game version,
+# the Sim isn't here): the Sim's headline is put back and the fallback runs.
+# Works out of research on game version 1.130.87.1020 (see ui/README.md).
+
+BUBBLE_MARKER = "\x01SIMULKA_BUBBLE\x01"   # 16 characters; the movie cuts exactly these
+BUBBLE_ACK_WAIT_SECONDS = 1.5
+BUBBLE_RESTORE_SECONDS = 8.0     # the movie shows a bubble for 7 s
+BUBBLE_MAX_CHARS = 280
+
+_bubble_owner = object()
+_bubbles = {}   # sim id (str) -> the bubble waiting for its ack or its end
+
+
+def bubble_ack(sim_id=""):
+    """The UI movie confirms that our bubble is on screen (command simulka.bubble_ack)."""
+    pending = _bubbles.get(str(sim_id))
+    if pending is not None:
+        pending["acked"] = True
+
+
+def _bubble_restore(pending):
+    """Put back the headline the Sim had before (a job title such as "Visitor", or none)."""
+    if _bubbles.get(pending["sim_id"]) is not pending:
+        return   # a newer bubble on this Sim took over; it restores when it ends
+    del _bubbles[pending["sim_id"]]
+    prev = pending["prev"]
+    _try(lambda: setattr(pending["sim_info"], "sim_headline", prev if prev is not None else raw("")))
+
+
+def _real_time_alarm(seconds, callback):
+    import alarms
+    import clock
+    alarms.add_alarm_real_time(_bubble_owner, clock.interval_in_real_seconds(seconds), lambda *_: callback())
+
+
+def _bubble_text(text):
+    text = " ".join(str(text).split())
+    return text if len(text) <= BUBBLE_MAX_CHARS else text[:BUBBLE_MAX_CHARS - 1].rstrip() + "\u2026"
+
+
+def show_bubble(sim_info, text, kind="speech", fallback=None):
+    """Show text in a bubble above the Sim's head; kind "speech" or "thought".
+    If no bubble can be shown, fallback() runs instead (if given). Never raises."""
+    def fail(why):
+        if why:
+            core.log_error("bubble not shown: %s" % why)
+        if fallback is not None:
+            try:
+                fallback()
+            except Exception as e:
+                core.log_error("bubble fallback failed: %r" % (e,))
+        return False
+
+    try:
+        if sim_info is None or not text:
+            return fail("")
+        if sim_instance(sim_info) is None:
+            return fail("")          # not on this lot (a phone message): nothing to pin it to
+        sid = str(sim_info.sim_id)
+        older = _bubbles.get(sid)
+        pending = {"sim_id": sid, "sim_info": sim_info, "acked": False,
+                   "prev": older["prev"] if older else _try(lambda: sim_info.sim_headline)}
+        _bubbles[sid] = pending
+        sim_info.sim_headline = raw(BUBBLE_MARKER + ("T" if kind == "thought" else "S") + _bubble_text(text))
+    except Exception as e:
+        _bubbles.pop(str(_try(lambda: sim_info.sim_id, "")), None)
+        return fail("headline failed: %r" % (e,))
+
+    def check():
+        if _bubbles.get(pending["sim_id"]) is not pending:
+            return                    # replaced by a newer bubble on this Sim
+        if pending["acked"]:
+            try:
+                _real_time_alarm(BUBBLE_RESTORE_SECONDS - BUBBLE_ACK_WAIT_SECONDS, lambda: _bubble_restore(pending))
+            except Exception as e:
+                core.log_error("bubble restore timer failed: %r" % (e,))
+                _bubble_restore(pending)
+            return
+        _bubble_restore(pending)
+        fail("")                      # no confirmation: the movie isn't there or didn't draw it
+
+    try:
+        _real_time_alarm(BUBBLE_ACK_WAIT_SECONDS, check)
+    except Exception as e:
+        core.log_error("bubble timer failed: %r" % (e,))
+        check()
+    return True
+
+
 def show_ok(title, text, sim_info=None, ok="OK"):
     try:
         from ui.ui_dialog import UiDialogOk

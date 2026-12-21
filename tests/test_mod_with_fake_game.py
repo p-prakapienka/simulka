@@ -41,7 +41,10 @@ class PlayTests(unittest.TestCase):
         cls.server.shutdown()
 
     def setUp(self):
-        del g.SHOWN[:], g.OUTPUT[:], fake_ai.CALLS[:]
+        del g.SHOWN[:], g.OUTPUT[:], fake_ai.CALLS[:], g.HEADLINES[:]
+        game._bubbles.clear()
+        for sim in g.EVERYONE:
+            sim.__dict__.pop("_headline", None)
         fake_ai.BEHAVIOUR.clear()
         ai.CHAIN.__init__()
         ai.RETRY_DELAYS[:] = [0.0, 0.0]
@@ -341,6 +344,82 @@ class PlayTests(unittest.TestCase):
         g.run_timers()
         self.assertEqual(g.SHOWN, [])             # no error window popping up during play
         self.assertIn("thought failed", open(os.path.join(core.data_dir(), "errors.log"), encoding="utf-8").read())
+
+    # ------------------------------------------------------------ SIM-007 / SIM-034 bubbles
+    MARK = "\x01SIMULKA_BUBBLE\x01"
+
+    def bubbles(self, name):
+        return [h for who, h in g.HEADLINES if who == name and str(h).startswith(self.MARK)]
+
+    def fire_timers(self, times=3):
+        for _ in range(times):
+            g.run_timers()
+
+    def test_reply_also_shows_speech_bubbles(self):
+        g.click(g.ALEX, g.MIA, "Simulka AI: Quick Chat...")
+        g.SHOWN[-1].press("Tell a joke")
+        self.wait_for_dialog(len(g.SHOWN) + 1)
+        self.assertEqual(self.bubbles("Alex"), [self.MARK + "SWhy did the chicken cross the road?"])
+        self.assertEqual(self.bubbles("Mia"), [self.MARK + "SReply from gemini"])
+        self.assertEqual(len(game.BUBBLE_MARKER), 16)            # the movie cuts exactly 16 characters
+        self.fire_timers()                                      # no movie in the stand-in: no ack
+        self.assertEqual(g.MIA.sim_headline, "")                # the line under the name is back
+        self.assertEqual(game._bubbles, {})
+        self.assertTrue(any(d.title_text() == "Mia Chen" for d in g.SHOWN))   # the wall still has it
+
+    def test_bubble_confirmed_by_the_movie_stays_then_headline_comes_back(self):
+        g.MIA.sim_headline = g.LocalizedText("Visitor")
+        fell_back = []
+        self.assertTrue(game.show_bubble(g.MIA, "Hi!", "speech", fallback=lambda: fell_back.append(1)))
+        g.COMMANDS["simulka.bubble_ack"](str(g.MIA.sim_id), _connection=1)   # what the movie sends
+        g.run_timers()                                          # the ack check: still showing
+        self.assertTrue(str(g.MIA.sim_headline).startswith(self.MARK))
+        g.run_timers()                                          # the end of the bubble
+        self.assertEqual(g.MIA.sim_headline, "Visitor")
+        self.assertEqual(fell_back, [])
+
+    def test_bubble_without_movie_falls_back(self):
+        fell_back = []
+        game.show_bubble(g.MIA, "Hi!", "thought", fallback=lambda: fell_back.append(1))
+        self.assertEqual(g.HEADLINES[-1], ("Mia", self.MARK + "THi!"))
+        self.fire_timers()
+        self.assertEqual(fell_back, [1])
+        self.assertEqual(g.MIA.sim_headline, "")
+
+    def test_two_sims_and_two_bubbles_on_one_sim(self):
+        g.MIA.sim_headline = g.LocalizedText("Visitor")
+        game.show_bubble(g.MIA, "one", "speech")
+        game.show_bubble(g.ALEX, "two", "speech")
+        game.show_bubble(g.MIA, "three", "speech")              # replaces Mia's first bubble
+        self.fire_timers()
+        self.assertEqual(g.MIA.sim_headline, "Visitor")         # her own title, not our marker
+        self.assertEqual(g.ALEX.sim_headline, "")
+        self.assertEqual(game._bubbles, {})
+
+    def test_no_bubble_for_sims_not_here_or_long_text_cut(self):
+        fell_back = []
+        away = g.FakeSimInfo(77, "Nora", "Far", [])
+        away.sim = None
+        self.assertFalse(game.show_bubble(away, "Hi!", fallback=lambda: fell_back.append(1)))
+        self.assertEqual((fell_back, g.HEADLINES), ([1], []))
+        game.show_bubble(g.MIA, "word " * 100)
+        text = str(g.HEADLINES[-1][1])
+        self.assertTrue(text.endswith("\u2026") and len(text) == 16 + 1 + game.BUBBLE_MAX_CHARS)
+
+    def test_thought_also_in_a_cloud(self):
+        g.click(g.ALEX, g.MIA, "Simulka AI: Thoughts")
+        self.thought_window(0)
+        self.assertEqual(self.bubbles("Mia"), [self.MARK + "TThought from gemini: I should call Mom."])
+
+    def test_phone_reply_has_no_bubbles(self):
+        flows.show_bubbles(g.ALEX, g.MIA, {"actor_line": "Hi", "reply": "Hey"}, nearby=False)
+        self.assertEqual(g.HEADLINES, [])
+
+    def test_bubble_test_command(self):
+        g.COMMANDS["simulka.bubbletest"]("thought", "Pizza?", _connection=1)
+        self.assertEqual(g.HEADLINES[-1], ("Alex", self.MARK + "TPizza?"))
+        self.fire_timers()
+        self.assertIn("no bubble", " ".join(g.OUTPUT))
 
     # ------------------------------------------------------------ SIM-033
     def quick_topics(self, actor, target):

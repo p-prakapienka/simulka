@@ -14,6 +14,7 @@ import types
 COMMANDS = {}
 SHOWN = []      # every dialog/notification shown, in order
 OUTPUT = []     # cheat console lines
+HEADLINES = []  # (first name, headline) as the mod sets them
 ALARMS = []
 
 
@@ -385,6 +386,16 @@ class FakeSimInfo:
     @property
     def sim_id(self):
         return self._sid + 1000 * GAME[0]
+
+    # SIM-007/034: the line under the name; the mod borrows it to carry bubble text
+    @property
+    def sim_headline(self):
+        return self.__dict__.get("_headline")
+
+    @sim_headline.setter
+    def sim_headline(self, value):
+        self._headline = value
+        HEADLINES.append((self.first_name, value))
 
     def get_sim_instance(self):
         return self.sim

@@ -127,3 +127,34 @@ def chat_status(_connection=None):
         state = "paused %ds (%s)" % (p["paused_for"], p["last_error"]) if p["paused_for"] else "ready"
         output("  %s [%s]: %s, used today: %s" % (p["name"], p["model"], state, p["used_today"]))
     output("Language: %s" % s.get("language"))
+
+
+# --------------------------------------------------------------------------
+# Bubbles above a Sim's head (SIM-007 / SIM-034)
+# --------------------------------------------------------------------------
+
+@sims4.commands.Command("simulka.bubble_ack", command_type=sims4.commands.CommandType.Live)
+def bubble_ack_cmd(sim_id="", _connection=None):
+    """Sent by our UI movie (PostServerCommand) when a bubble is on screen. Not for players."""
+    game.bubble_ack(sim_id)
+
+
+@sims4.commands.Command("simulka.bubbletest", command_type=sims4.commands.CommandType.Live)
+def bubbletest_cmd(*args, _connection=None):
+    """simulka.bubbletest [speech|thought] [text...]: a bubble above the active Sim, for testing."""
+    output = _out(_connection)
+    try:
+        sim_info = game.active_sim_info()
+        if sim_info is None:
+            output("Simulka AI: no active Sim. Load a household first.")
+            return
+        parts = list(args)
+        kind = parts.pop(0) if parts and parts[0] in ("speech", "thought") else "speech"
+        text = " ".join(parts) or "Sul sul! Привет!"
+        game.show_bubble(sim_info, text, kind=kind,
+                         fallback=lambda: output("Simulka AI: no bubble (the movie didn't confirm); "
+                                                 "check that Simulka_UI.package is in the Simulka folder"))
+        output("Simulka AI: %s bubble asked for %s" % (kind, game.full_name(sim_info)))
+    except Exception as e:
+        core.log_error("bubbletest failed: %r" % (e,))
+        output("Simulka AI: bubble test failed: %r" % (e,))

@@ -7,6 +7,7 @@ the old folder in Mods.
     Simulka_v<version>.zip
       Simulka/                    <- players copy this folder into Mods
         Simulka.ts4script
+        Simulka_UI.package        <- bubbles above Sims' heads (see ui/README.md)
       INSTALL_EN.html
       INSTALL_RU.html
 
@@ -33,6 +34,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG = os.path.join(ROOT, "mod", "simulka")
 DIST = os.path.join(ROOT, "dist")
 DOCS = os.path.join(ROOT, "docs")
+UI_PACKAGE = os.path.join(ROOT, "ui", "Simulka_UI.package")
 
 
 def read_version():
@@ -87,6 +89,19 @@ def build_script(out_path, py37):
         shutil.rmtree(tmp)
 
 
+def check_ui_package(path):
+    """The bubble movie: one GFX resource overriding the game's ObjectBoundElements movie.
+    A wrong DBPF header (index size at byte 44) stops the game from starting at all."""
+    import struct
+    with open(path, "rb") as fh:
+        data = fh.read()
+    count, index_size, index_pos = (struct.unpack_from("<I", data, o)[0] for o in (36, 44, 64))
+    t, g, hi, lo = struct.unpack_from("<IIII", data, index_pos + 4)
+    if (data[:4] != b"DBPF" or count != 1 or index_size != 4 + 32 * count
+            or (t, g, hi, lo) != (0x62ECC59A, 0, 0x499F6A94, 0xF677B6C7)):
+        raise SystemExit("ui/Simulka_UI.package doesn't look like the bubble movie package")
+
+
 def check_game_can_load(script, py37):
     """Load the package from the .ts4script with Python 3.7's own zip importer, like the game."""
     code = ("import sys, zipimport; z = zipimport.zipimporter(sys.argv[1]); "
@@ -131,6 +146,8 @@ def build(py37):
     script = os.path.join(mod_out, "Simulka.ts4script")
     build_script(script, py37)
     check_game_can_load(script, py37)
+    check_ui_package(UI_PACKAGE)
+    shutil.copy2(UI_PACKAGE, os.path.join(mod_out, "Simulka_UI.package"))
     # No settings file in the download: the mod creates it on first start, and an update
     # copied over the old folder then keeps the player's keys.
     build_guides(stage)

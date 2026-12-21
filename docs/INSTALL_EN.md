@@ -25,8 +25,11 @@ It's **free**: it uses Google's free AI with your own free key. Setting it up ta
 ```
 Mods
  └─ Simulka
-     └─ Simulka.ts4script
+     ├─ Simulka.ts4script
+     └─ Simulka_UI.package
 ```
+
+`Simulka_UI.package` draws speech bubbles and thought clouds above Sims' heads. It's made for game version **1.130.87.1020**. If the game updates and something above Sims' heads looks wrong (or the bubbles stop), delete only `Simulka_UI.package` and wait for a new Simulka version: replies and thoughts keep showing in the top-right corner.
 
 Your keys and your Sims' memories are kept separately, in a **`SimulkaData`** folder next to **Mods** (**Documents** → **Electronic Arts** → **The Sims 4** → **SimulkaData**). It appears after the first game start. Never delete it.
 
@@ -89,6 +92,7 @@ No card needed. Keep the key private, like a password.
 * Your household's Sims also share a thought by themselves now and then (about every 15 minutes of play), only while the game is running, not when it's paused. Change it in Settings → **Thoughts by themselves…**: *Off*, *Sometimes* or *Often* (about every 6 minutes). Each thought is one AI reply from your daily free limit.
 * Sometimes a reply comes with a gesture, like *(Mia wants to hug)*. For now it's only text.
 * The free plan gives a few hundred replies a day and resets daily.
+* When the Sims are on your lot, replies also appear in speech bubbles above their heads, and thoughts in a cloud, for about 7 seconds. Long replies are shortened in the bubble; the full text is in the window and the top-right corner.
 * Pets don't talk.
 
 ---
@@ -136,7 +140,7 @@ The mod and your own data are kept in two different places:
 
 | Where | What it is | When updating |
 |---|---|---|
-| **Mods** → **Simulka** | The mod itself (`Simulka.ts4script`) | Replace it with the new one |
+| **Mods** → **Simulka** | The mod itself (`Simulka.ts4script` and `Simulka_UI.package`) | Replace them with the new ones |
 | **The Sims 4** → **SimulkaData** | Your AI keys (`Simulka_Settings.txt`), what your Sims remember, your notes, the error log | **Never delete** |
 
 **How to update:**
