@@ -10,6 +10,7 @@ import functools
 import sys
 import collections
 import types
+import weakref
 
 COMMANDS = {}
 SHOWN = []      # every dialog/notification shown, in order
@@ -244,19 +245,29 @@ _mod("distributor.shared_messages", IconInfoData=lambda obj_instance=None: ("ico
 
 
 # ---------------------------------------------------------------- timers
+# Like the game's alarms.py: the owner must allow weak references, and an alarm whose handle
+# nobody keeps is cancelled at once (build 15's bubbles broke on both).
 class _Alarm:
-    def __init__(self, cb):
-        self.cb, self.active = cb, True
+    def __init__(self, cb, repeating=False):
+        self.cb, self.active, self.repeating = cb, True, repeating
+
+
+class _AlarmHandle:
+    def __init__(self, alarm, owner):
+        self.alarm = alarm
+        self.owner = weakref.ref(owner)
+        weakref.finalize(self, setattr, alarm, "active", False)
 
 
 def _add_alarm(owner, span, cb, repeating=False):
-    a = _Alarm(cb)
+    a = _Alarm(cb, repeating)
+    handle = _AlarmHandle(a, owner)
     ALARMS.append(a)
-    return a
+    return handle
 
 
-def _cancel_alarm(a):
-    a.active = False
+def _cancel_alarm(handle):
+    handle.alarm.active = False
 
 
 _mod("alarms", add_alarm_real_time=_add_alarm, add_alarm=_add_alarm, cancel_alarm=_cancel_alarm)
@@ -522,6 +533,7 @@ def click(actor_info, target_info, label):
 def run_timers():
     for a in list(ALARMS):
         if a.active:
+            a.active = a.repeating
             a.cb(a)
 
 

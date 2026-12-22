@@ -13,13 +13,12 @@ things the game shows above Sims could be missing.
 ## How it works
 
 1. Python (`game.show_bubble`) sets the Sim's headline (`sim_info.sim_headline`, the game's
-   `SetSimHeadline` message) to `"\x01SIMULKA_BUBBLE\x01"` (16 characters) + `S` (speech) or
-   `T` (thought) + the text.
+   `SetSimHeadline` message) to `[SIMULKA:S]` (speech) or `[SIMULKA:T]` (thought) + the text.
 2. The changed `SimHeadline.HandleSetSimHeadline` spots the marker, hides the subtitle,
-   draws the bubble (a `MovieClip` with a `TextField` in `$TextFont`, a rounded box with a tail,
-   or a cloud for thoughts) and pins it to the Sim with the game's
-   `CallGameService("BindDisplayObject", …)` at bone `BALLOON` (the numbers the game uses
-   for its own balloons). After 7 s it calls `UnbindDisplayObject` and removes it.
+   draws the bubble (a `MovieClip` with a `TextField` in `$TextFont`) and pins it to the Sim
+   with the game's `CallGameService("BindDisplayObject", …)` at bone `BALLOON`, at a fixed
+   size and in front of walls. After 7 s it calls `UnbindDisplayObject` and removes it.
+   Name tags created only for a headline remove themselves after 5 s.
 3. It confirms with `PostServerCommand("simulka.bubble_ack", <sim id>)`, the
    `simulka.bubble_ack` command in `commands.py`.
 4. Python puts the Sim's previous headline back after 8 s. Without a confirmation within
@@ -30,8 +29,11 @@ things the game shows above Sims could be missing.
 ## Rebuilding (on a PC with the game)
 
 The changed `SimHeadline.as` is the game's own code with our additions, so it is **not** in
-this public repository. It's kept with the research files (`C:\simulka-research\prototype\as3\`),
-with the marker cut fixed to `slice(16)`.
+this public repository. It's kept with the research files (the 0.18.1 version
+of the file; the earlier prototype uses another marker and doesn't work with this Python).
+
+The class can be tried without the game: put it in a copy of the movie with the art removed
+and the game calls stubbed, and run that in Ruffle.
 
 1. From a copy of `<game>\Data\Client\UI.package`, extract the GFX resource
    `0x499F6A94F677B6C7` and change its first 3 bytes `GFX` to `FWS`.

@@ -548,12 +548,17 @@ def notify(title, text, sim_info=None, speech=False):
 # the Sim isn't here): the Sim's headline is put back and the fallback runs.
 # Works out of research on game version 1.130.87.1020 (see ui/README.md).
 
-BUBBLE_MARKER = "\x01SIMULKA_BUBBLE\x01"   # 16 characters; the movie cuts exactly these
+BUBBLE_MARKER = "[SIMULKA:%s]"   # %s is S (speech) or T (thought); the movie looks for exactly this
 BUBBLE_ACK_WAIT_SECONDS = 1.5
 BUBBLE_RESTORE_SECONDS = 8.0     # the movie shows a bubble for 7 s
 BUBBLE_MAX_CHARS = 280
 
-_bubble_owner = object()
+class _BubbleOwner(object):
+    """The game keeps only a weak reference to an alarm's owner, which a plain object() can't have."""
+
+
+_bubble_owner = _BubbleOwner()
+_bubble_alarms = set()   # the game cancels an alarm as soon as nobody holds its handle
 _bubbles = {}   # sim id (str) -> the bubble waiting for its ack or its end
 
 
@@ -564,19 +569,37 @@ def bubble_ack(sim_id=""):
         pending["acked"] = True
 
 
+_bubble_noted = set()
+
+
+def _note_once(text):
+    """One line per game start in errors.log, so a "no bubbles" report shows where it stopped."""
+    if text not in _bubble_noted:
+        _bubble_noted.add(text)
+        core.log_error(text)
+
+
 def _bubble_restore(pending):
     """Put back the headline the Sim had before (a job title such as "Visitor", or none)."""
     if _bubbles.get(pending["sim_id"]) is not pending:
         return   # a newer bubble on this Sim took over; it restores when it ends
     del _bubbles[pending["sim_id"]]
     prev = pending["prev"]
-    _try(lambda: setattr(pending["sim_info"], "sim_headline", prev if prev is not None else raw("")))
+    _try(lambda: setattr(pending["sim_info"], "sim_headline", prev))   # None: no line, as before
 
 
 def _real_time_alarm(seconds, callback):
     import alarms
     import clock
-    alarms.add_alarm_real_time(_bubble_owner, clock.interval_in_real_seconds(seconds), lambda *_: callback())
+    holder = []
+
+    def run(*_):
+        _bubble_alarms.difference_update(holder)
+        callback()
+
+    handle = alarms.add_alarm_real_time(_bubble_owner, clock.interval_in_real_seconds(seconds), run)
+    holder.append(handle)
+    _bubble_alarms.add(handle)
 
 
 def _bubble_text(text):
@@ -604,10 +627,12 @@ def show_bubble(sim_info, text, kind="speech", fallback=None):
             return fail("")          # not on this lot (a phone message): nothing to pin it to
         sid = str(sim_info.sim_id)
         older = _bubbles.get(sid)
-        pending = {"sim_id": sid, "sim_info": sim_info, "acked": False,
+        if older and time.time() - older["at"] > BUBBLE_RESTORE_SECONDS + 5:
+            older = None                 # its timer was lost (another save was loaded)
+        pending = {"sim_id": sid, "sim_info": sim_info, "acked": False, "at": time.time(),
                    "prev": older["prev"] if older else _try(lambda: sim_info.sim_headline)}
         _bubbles[sid] = pending
-        sim_info.sim_headline = raw(BUBBLE_MARKER + ("T" if kind == "thought" else "S") + _bubble_text(text))
+        sim_info.sim_headline = raw(BUBBLE_MARKER % ("T" if kind == "thought" else "S") + _bubble_text(text))
     except Exception as e:
         _bubbles.pop(str(_try(lambda: sim_info.sim_id, "")), None)
         return fail("headline failed: %r" % (e,))
@@ -616,6 +641,7 @@ def show_bubble(sim_info, text, kind="speech", fallback=None):
         if _bubbles.get(pending["sim_id"]) is not pending:
             return                    # replaced by a newer bubble on this Sim
         if pending["acked"]:
+            _note_once("bubbles: OK, the game's interface confirmed one")
             try:
                 _real_time_alarm(BUBBLE_RESTORE_SECONDS - BUBBLE_ACK_WAIT_SECONDS, lambda: _bubble_restore(pending))
             except Exception as e:
@@ -623,7 +649,9 @@ def show_bubble(sim_info, text, kind="speech", fallback=None):
                 _bubble_restore(pending)
             return
         _bubble_restore(pending)
-        fail("")                      # no confirmation: the movie isn't there or didn't draw it
+        _note_once("bubbles: sent, but the game's interface didn't confirm "
+                   "(Simulka_UI.package missing, or another game version?)")
+        fail("")
 
     try:
         _real_time_alarm(BUBBLE_ACK_WAIT_SECONDS, check)
