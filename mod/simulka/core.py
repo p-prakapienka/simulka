@@ -2,6 +2,7 @@
 # Python 3.7 compatible (The Sims 4's Python).
 import os
 import shutil
+import struct
 import time
 
 _mod_dir = None
@@ -144,6 +145,65 @@ def log_error(text):
             fh.write("%s [v%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), version.VERSION, text))
     except Exception:
         pass
+
+
+# --------------------------------------------------------------------------
+# "No bubbles" check: who replaces the game's movie for things above Sims' heads?
+# --------------------------------------------------------------------------
+
+BUBBLE_MOVIE = (0x62ECC59A, 0x499F6A94, 0xF677B6C7)   # type, instance (high, low)
+
+
+def package_has(path, resource):
+    """Does this .package hold the resource? Reads only the file's index."""
+    with open(path, "rb") as fh:
+        head = fh.read(96)
+        if len(head) < 96 or head[:4] != b"DBPF":
+            return False
+        count, size, pos = (struct.unpack_from("<I", head, o)[0] for o in (36, 44, 64))
+        if not count or size > 64 * 1024 * 1024:
+            return False
+        fh.seek(pos)
+        index = fh.read(size)
+    flags = struct.unpack_from("<I", index, 0)[0]
+    shared = [i for i in range(4) if flags >> i & 1]      # fields stored once for all entries
+    fixed = dict(zip(shared, struct.unpack_from("<%dI" % len(shared), index, 4)))
+    own = [i for i in range(4) if i not in fixed]
+    at, step = 4 + 4 * len(shared), 4 * len(own) + 16
+    for n in range(count):
+        entry = dict(fixed)
+        entry.update(zip(own, struct.unpack_from("<%dI" % len(own), index, at + n * step)))
+        if (entry[0], entry[2], entry[3]) == resource:
+            return True
+    return False
+
+
+def packages_with_bubble_movie():
+    """(our package, other mods' packages) in Mods that replace the same interface file."""
+    user = find_user_dir(mod_dir())
+    mods = os.path.join(user, "Mods") if user else mod_dir()
+    ours, others = [], []
+    for folder, _, files in os.walk(mods):
+        for name in files:
+            if name.lower().endswith(".package"):
+                path = os.path.join(folder, name)
+                try:
+                    if package_has(path, BUBBLE_MOVIE):
+                        (ours if name.lower() == "simulka_ui.package" else others).append(
+                            os.path.relpath(path, mods))
+                except Exception:
+                    pass
+    return sorted(ours), sorted(others)
+
+
+def game_version():
+    user = find_user_dir(mod_dir())
+    try:
+        with open(os.path.join(user, "GameVersion.txt"), "rb") as fh:
+            data = fh.read(200).decode("ascii", "ignore")
+        return "".join(c for c in data if c.isdigit() or c == ".").strip(".")
+    except Exception:
+        return ""
 
 
 # --------------------------------------------------------------------------

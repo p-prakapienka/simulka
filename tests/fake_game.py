@@ -15,7 +15,7 @@ import weakref
 COMMANDS = {}
 SHOWN = []      # every dialog/notification shown, in order
 OUTPUT = []     # cheat console lines
-HEADLINES = []  # (first name, headline) as the mod sets them
+BALLOONS = []   # (first name, balloon request) as the mod sends them
 ALARMS = []
 
 
@@ -241,7 +241,30 @@ _mod("ui.ui_dialog", UiDialog=UiDialog, UiDialogOk=UiDialogOk, UiDialogOkCancel=
 _mod("ui.ui_dialog_generic", UiDialogTextInputOkCancel=UiDialogTextInputOkCancel)
 _mod("ui.ui_dialog_notification", UiDialogNotification=UiDialogNotification)
 _mod("distributor")
-_mod("distributor.shared_messages", IconInfoData=lambda obj_instance=None: ("icon", obj_instance))
+_mod("distributor.shared_messages", IconInfoData=lambda obj_instance=None: ("icon", obj_instance),
+     create_icon_info_msg=lambda icon, name=None, desc=None, tooltip=None: types.SimpleNamespace(icon=icon, name=name))
+
+
+class AddBalloon:  # like balloon/balloon_ops.py: reads all of these
+    def __init__(self, balloon_request, sim):
+        r = balloon_request
+        self.fields = (r.icon, r.icon_object, r.overlay, r.balloon_type, r.priority, r.duration,
+                       r.view_offset, r.category_icon, r.rel_track)
+        self.request, self.sim_id = r, sim.id
+
+
+class Distributor:
+    @classmethod
+    def instance(cls):
+        return cls()
+
+    def add_op(self, obj, op):
+        BALLOONS.append((obj.sim_info.first_name, op.request))
+
+
+_mod("distributor.system", Distributor=Distributor)
+_mod("balloon")
+_mod("balloon.balloon_ops", AddBalloon=AddBalloon)
 
 
 # ---------------------------------------------------------------- timers
@@ -344,6 +367,13 @@ class Sim(GameObject):  # like sims/sim.py
     def __init__(self, sim_info):
         self.sim_info = sim_info
 
+    @property
+    def id(self):
+        return self.sim_info.sim_id
+
+    def is_hidden(self):
+        return False
+
     @flexmethod
     def super_affordances(cls, inst, context=None):
         inst_or_cls = inst if inst is not None else cls
@@ -397,16 +427,6 @@ class FakeSimInfo:
     @property
     def sim_id(self):
         return self._sid + 1000 * GAME[0]
-
-    # SIM-007/034: the line under the name; the mod borrows it to carry bubble text
-    @property
-    def sim_headline(self):
-        return self.__dict__.get("_headline")
-
-    @sim_headline.setter
-    def sim_headline(self, value):
-        self._headline = value
-        HEADLINES.append((self.first_name, value))
 
     def get_sim_instance(self):
         return self.sim

@@ -4,6 +4,7 @@ Run:  python -m unittest discover -s tests -v
 """
 import os
 import shutil
+import struct
 import sys
 import tempfile
 import unittest
@@ -462,6 +463,39 @@ class CoreTests(unittest.TestCase):
     def test_find_mod_dir(self):
         p = os.path.join(os.sep, "x", "Mods", "Simulka", "Simulka.ts4script", "simulka", "core.py")
         self.assertEqual(core.find_mod_dir(p), os.path.join(os.sep, "x", "Mods", "Simulka"))
+
+
+class BubblePackageTests(unittest.TestCase):
+    """The "no bubbles" check finds our package and other mods with the same interface file."""
+
+    def test_finds_packages_with_the_same_movie(self):
+        ours = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "Simulka_UI.package")
+        old, root = core.mod_dir(), tempfile.mkdtemp()
+        mods = os.path.join(root, "The Sims 4", "Mods")
+        os.makedirs(os.path.join(mods, "Simulka"))
+        os.makedirs(os.path.join(mods, "UI"))
+        try:
+            shutil.copy(ours, os.path.join(mods, "Simulka", "Simulka_UI.package"))
+            shutil.copy(ours, os.path.join(mods, "UI", "other.package"))
+            t, hi, lo = core.BUBBLE_MOVIE                    # type and group stored once, as many tools do
+            index = struct.pack("<III", 3, t, 0) + struct.pack("<II", 1, 2) + b"\0" * 16 + struct.pack("<II", hi, lo) + b"\0" * 16
+            head = bytearray(b"DBPF" + b"\0" * 92)
+            for at, value in ((36, 2), (44, len(index)), (64, 96)):
+                struct.pack_into("<I", head, at, value)
+            with open(os.path.join(mods, "UI", "merged.package"), "wb") as fh:
+                fh.write(bytes(head) + index)
+            with open(os.path.join(mods, "UI", "broken.package"), "wb") as fh:
+                fh.write(b"not a package")
+            with open(os.path.join(root, "The Sims 4", "GameVersion.txt"), "wb") as fh:
+                fh.write(b"\x0e\0\0\x001.130.87.1020")
+            core.set_mod_dir(os.path.join(mods, "Simulka"))
+            self.assertEqual(core.packages_with_bubble_movie(),
+                             ([os.path.join("Simulka", "Simulka_UI.package")],
+                              [os.path.join("UI", "merged.package"), os.path.join("UI", "other.package")]))
+            self.assertEqual(core.game_version(), "1.130.87.1020")
+        finally:
+            core.set_mod_dir(old)
+            shutil.rmtree(root)
 
 
 if __name__ == "__main__":

@@ -540,36 +540,40 @@ def notify(title, text, sim_info=None, speech=False):
 # --------------------------------------------------------------------------
 # Bubbles above a Sim's head (SIM-007 speech, SIM-034 thoughts)
 # --------------------------------------------------------------------------
-# The text travels in the game's own SetSimHeadline message (a LocalizedString, so any text
-# and language gets through). Our Simulka_UI.package patches the game's ObjectBoundElements
-# movie: its SimHeadline element spots BUBBLE_MARKER, draws a bubble instead of the subtitle,
-# pins it to the Sim with the game's BindDisplayObject service, and confirms with the
-# "simulka.bubble_ack" command. No confirmation in time (no package, another game version,
-# the Sim isn't here): the Sim's headline is put back and the fallback runs.
-# Works out of research on game version 1.130.87.1020 (see ui/README.md).
+# The game shows its icon balloons with an AddBalloon message to its interface. We send the same
+# message with our text in the (otherwise unused) name of its category icon. Simulka_UI.package
+# changes the game's SimBalloon element: it spots BUBBLE_MARKER, draws our bubble in the
+# balloon's place above the Sim and confirms with the "simulka.bubble_ack" command.
+# No confirmation in time (no package, another game version, another mod with the same
+# interface file): the fallback runs, and errors.log says what was found. See ui/README.md.
 
 BUBBLE_MARKER = "[SIMULKA:%s]"   # %s is S (speech) or T (thought); the movie looks for exactly this
-BUBBLE_ACK_WAIT_SECONDS = 1.5
-BUBBLE_RESTORE_SECONDS = 8.0     # the movie shows a bubble for 7 s
+BUBBLE_DURATION = 6.625          # also how the movie recognises our balloon if its text got lost
+BUBBLE_ACK_WAIT_SECONDS = 3.0
 BUBBLE_MAX_CHARS = 280
+
 
 class _BubbleOwner(object):
     """The game keeps only a weak reference to an alarm's owner, which a plain object() can't have."""
 
 
+class _Balloon(object):
+    """What the game's AddBalloon reads (balloon/balloon_request.py)."""
+    icon = icon_object = overlay = view_offset = rel_track = None
+    duration = BUBBLE_DURATION
+
+    def __init__(self, text, thought):
+        from distributor.shared_messages import create_icon_info_msg, IconInfoData
+        self.balloon_type = 0 if thought else 1     # Sims_pb2.AddBalloon THOUGHT_TYPE / SPEECH_TYPE
+        self.priority = 2 if thought else 1
+        self.category_icon = create_icon_info_msg(IconInfoData(), name=raw(text))
+
+
 _bubble_owner = _BubbleOwner()
 _bubble_alarms = set()   # the game cancels an alarm as soon as nobody holds its handle
-_bubbles = {}   # sim id (str) -> the bubble waiting for its ack or its end
-
-
-def bubble_ack(sim_id=""):
-    """The UI movie confirms that our bubble is on screen (command simulka.bubble_ack)."""
-    pending = _bubbles.get(str(sim_id))
-    if pending is not None:
-        pending["acked"] = True
-
-
+_bubbles = {}            # sim id (str) -> the bubble waiting for its confirmation
 _bubble_noted = set()
+_bubble_misses = [0]     # after two without any confirmation: stop until the next game start
 
 
 def _note_once(text):
@@ -579,13 +583,39 @@ def _note_once(text):
         core.log_error(text)
 
 
-def _bubble_restore(pending):
-    """Put back the headline the Sim had before (a job title such as "Visitor", or none)."""
-    if _bubbles.get(pending["sim_id"]) is not pending:
-        return   # a newer bubble on this Sim took over; it restores when it ends
-    del _bubbles[pending["sim_id"]]
-    prev = pending["prev"]
-    _try(lambda: setattr(pending["sim_info"], "sim_headline", prev))   # None: no line, as before
+def bubble_ack(sim_id=""):
+    """The UI movie confirms that our bubble is on screen (command simulka.bubble_ack)."""
+    _bubble_misses[0] = 0
+    _note_once("bubbles: OK, the game's interface confirmed one")
+    pending = _bubbles.get(str(sim_id))
+    if pending is not None:
+        pending["acked"] = True
+
+
+def ui_hello(what=""):
+    """Our UI movie reports in (command simulka.ui_hello)."""
+    if str(what) == "notext":
+        _note_once("bubbles: the balloon arrived, but without its text")
+    else:
+        _bubble_misses[0] = 0
+        _note_once("bubbles: our interface file is loaded")
+
+
+def _bubble_report():
+    """In the background: is our package there, does another mod replace the same file, which game?"""
+    try:
+        ours, others = core.packages_with_bubble_movie()
+        core.log_error("bubbles check: our package: %s; other mods with the same interface file: %s; game version: %s"
+                       % (", ".join(ours) or "NOT FOUND", ", ".join(others) or "none", core.game_version() or "?"))
+    except Exception as e:
+        core.log_error("bubbles check failed: %r" % (e,))
+
+
+def _start_bubble_report():
+    import threading
+    thread = threading.Thread(target=_bubble_report, name="simulka-bubble-check")
+    thread.daemon = True
+    thread.start()
 
 
 def _real_time_alarm(seconds, callback):
@@ -607,10 +637,10 @@ def _bubble_text(text):
     return text if len(text) <= BUBBLE_MAX_CHARS else text[:BUBBLE_MAX_CHARS - 1].rstrip() + "\u2026"
 
 
-def show_bubble(sim_info, text, kind="speech", fallback=None):
+def show_bubble(sim_info, text, kind="speech", fallback=None, force=False):
     """Show text in a bubble above the Sim's head; kind "speech" or "thought".
     If no bubble can be shown, fallback() runs instead (if given). Never raises."""
-    def fail(why):
+    def fail(why=""):
         if why:
             core.log_error("bubble not shown: %s" % why)
         if fallback is not None:
@@ -621,43 +651,39 @@ def show_bubble(sim_info, text, kind="speech", fallback=None):
         return False
 
     try:
-        if sim_info is None or not text:
-            return fail("")
-        if sim_instance(sim_info) is None:
-            return fail("")          # not on this lot (a phone message): nothing to pin it to
+        sim = sim_instance(sim_info) if sim_info is not None and text else None
+        if sim is None or _try(lambda: sim.is_hidden(), False):
+            return fail()                # not on this lot (a phone message): nothing to pin it to
+        if _bubble_misses[0] >= 2 and not force:
+            return fail()                # without our interface file the game would show an empty balloon
+        from balloon.balloon_ops import AddBalloon
+        from distributor.system import Distributor
+        thought = kind == "thought"
+        balloon = _Balloon(BUBBLE_MARKER % ("T" if thought else "S") + _bubble_text(text), thought)
         sid = str(sim_info.sim_id)
-        older = _bubbles.get(sid)
-        if older and time.time() - older["at"] > BUBBLE_RESTORE_SECONDS + 5:
-            older = None                 # its timer was lost (another save was loaded)
-        pending = {"sim_id": sid, "sim_info": sim_info, "acked": False, "at": time.time(),
-                   "prev": older["prev"] if older else _try(lambda: sim_info.sim_headline)}
-        _bubbles[sid] = pending
-        sim_info.sim_headline = raw(BUBBLE_MARKER % ("T" if kind == "thought" else "S") + _bubble_text(text))
+        pending = _bubbles[sid] = {"acked": False}
+        Distributor.instance().add_op(sim, AddBalloon(balloon, sim))
     except Exception as e:
-        _bubbles.pop(str(_try(lambda: sim_info.sim_id, "")), None)
-        return fail("headline failed: %r" % (e,))
+        return fail("sending failed: %r" % (e,))
 
     def check():
-        if _bubbles.get(pending["sim_id"]) is not pending:
-            return                    # replaced by a newer bubble on this Sim
+        if _bubbles.get(sid) is pending:
+            del _bubbles[sid]
+        elif not pending["acked"]:
+            return                        # replaced by a newer bubble on this Sim, which has its own check
         if pending["acked"]:
-            _note_once("bubbles: OK, the game's interface confirmed one")
-            try:
-                _real_time_alarm(BUBBLE_RESTORE_SECONDS - BUBBLE_ACK_WAIT_SECONDS, lambda: _bubble_restore(pending))
-            except Exception as e:
-                core.log_error("bubble restore timer failed: %r" % (e,))
-                _bubble_restore(pending)
             return
-        _bubble_restore(pending)
-        _note_once("bubbles: sent, but the game's interface didn't confirm "
-                   "(Simulka_UI.package missing, or another game version?)")
-        fail("")
+        _bubble_misses[0] += 1
+        first = "bubbles: sent, but the game's interface didn't confirm"
+        if first not in _bubble_noted:
+            _note_once(first)
+            _start_bubble_report()
+        fail()
 
     try:
         _real_time_alarm(BUBBLE_ACK_WAIT_SECONDS, check)
     except Exception as e:
         core.log_error("bubble timer failed: %r" % (e,))
-        check()
     return True
 
 

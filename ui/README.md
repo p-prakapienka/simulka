@@ -2,7 +2,7 @@
 
 `Simulka_UI.package` holds one resource: the game's own `ObjectBoundElements` interface movie
 (type `0x62ECC59A`, group `0`, instance `0x499F6A94F677B6C7`), with one class changed,
-`widgets.ObjectBoundElements.elements.SimHeadline`. In the Mods folder it takes the place of
+`widgets.ObjectBoundElements.elements.SimBalloon`. In the Mods folder it takes the place of
 the game's movie. `tools/build_mod.py` copies it into the player download next to
 `Simulka.ts4script`.
 
@@ -12,34 +12,41 @@ things the game shows above Sims could be missing.
 
 ## How it works
 
-1. Python (`game.show_bubble`) sets the Sim's headline (`sim_info.sim_headline`, the game's
-   `SetSimHeadline` message) to `[SIMULKA:S]` (speech) or `[SIMULKA:T]` (thought) + the text.
-2. The changed `SimHeadline.HandleSetSimHeadline` spots the marker, hides the subtitle,
-   draws the bubble (a `MovieClip` with a `TextField` in `$TextFont`) and pins it to the Sim
-   with the game's `CallGameService("BindDisplayObject", …)` at bone `BALLOON`, at a fixed
-   size and in front of walls. After 7 s it calls `UnbindDisplayObject` and removes it.
-   Name tags created only for a headline remove themselves after 5 s.
-3. It confirms with `PostServerCommand("simulka.bubble_ack", <sim id>)`, the
-   `simulka.bubble_ack` command in `commands.py`.
-4. Python puts the Sim's previous headline back after 8 s. Without a confirmation within
-   1.5 s (no package, a different game version, the Sim isn't here) it puts it back at once,
-   and the caller's fallback runs. Replies and thoughts always go to the top-right
-   notifications as well.
+1. Python (`game.show_bubble`) sends the game's own `AddBalloon` message (the one behind the
+   icon balloons above Sims) with `[SIMULKA:S]` (speech) or `[SIMULKA:T]` (thought) + the text
+   as the name of its category icon, which the game itself leaves empty.
+2. The changed `SimBalloon.HandleAddBalloon` spots the marker and draws our bubble (a
+   `MovieClip` with a `TextField` in `$TextFont`) inside the balloon element, which the game
+   already keeps above the Sim. For those 7 s it asks for a fixed size instead of one that
+   shrinks with the camera, and skips the game's icon balloons for that Sim.
+3. It confirms with `PostServerCommand("simulka.bubble_ack", <sim id>)`. The first balloon of
+   any kind after loading also sends `simulka.ui_hello loaded`, and a balloon of ours that
+   arrives without its text sends `simulka.ui_hello notext`.
+4. Without a confirmation within 3 s the caller's fallback runs. After two misses and no sign
+   of the movie, Python stops sending until the next game start, because the game's own movie
+   would show an empty balloon. Replies and thoughts always go to the top-right notifications too.
+
+`SimulkaData/errors.log` says what happened, one line each per game start: `our interface file is
+loaded`, `confirmed one`, `arrived, but without its text`, or `didn't confirm` followed by a
+`bubbles check` line (is our package there, which other mods replace the same movie, game version).
+
+Up to 0.18.1 the text went through `SetSimHeadline` (the line under a Sim's name). In the real
+game nothing answered, so that route is gone and `SimHeadline` is the game's own again.
 
 ## Rebuilding (on a PC with the game)
 
-The changed `SimHeadline.as` is the game's own code with our additions, so it is **not** in
-this public repository. It's kept with the research files (the 0.18.1 version
-of the file; the earlier prototype uses another marker and doesn't work with this Python).
+The changed `SimBalloon.as` is the game's own code with our additions, so it is **not** in
+this public repository. It's kept with the research files (the 0.18.2 version
+of the file).
 
 The class can be tried without the game: put it in a copy of the movie with the art removed
 and the game calls stubbed, and run that in Ruffle.
 
 1. From a copy of `<game>\Data\Client\UI.package`, extract the GFX resource
    `0x499F6A94F677B6C7` and change its first 3 bytes `GFX` to `FWS`.
-2. Decompile `widgets/ObjectBoundElements/elements/SimHeadline.as` from it with JPEXS FFDec
+2. Decompile `widgets/ObjectBoundElements/elements/SimBalloon.as` from it with JPEXS FFDec
    and apply our additions (the `Simulka*` members and the marker check in
-   `HandleSetSimHeadline`) if the game changed the class.
+   `HandleAddBalloon`) if the game changed the class.
 3. `java -jar ffdec-cli.jar -importScript <in.swf> <out.swf> <folder with scripts/widgets/...>`
    (FFDec can replace existing classes only, not add new ones).
 4. `python build_package.py Simulka_UI.package <UI.package copy> 62ECC59A:00000000:499F6A94F677B6C7=<out.swf>`

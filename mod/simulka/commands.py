@@ -139,6 +139,12 @@ def bubble_ack_cmd(sim_id="", _connection=None):
     game.bubble_ack(sim_id)
 
 
+@sims4.commands.Command("simulka.ui_hello", command_type=sims4.commands.CommandType.Live)
+def ui_hello_cmd(what="", _connection=None):
+    """Sent by our UI movie when the game has loaded it. Not for players."""
+    game.ui_hello(what)
+
+
 @sims4.commands.Command("simulka.bubbletest", command_type=sims4.commands.CommandType.Live)
 def bubbletest_cmd(*args, _connection=None):
     """simulka.bubbletest [speech|thought] [text...]: a bubble above the active Sim, for testing."""
@@ -151,9 +157,9 @@ def bubbletest_cmd(*args, _connection=None):
         parts = list(args)
         kind = parts.pop(0) if parts and parts[0] in ("speech", "thought") else "speech"
         text = " ".join(parts) or "Sul sul! Привет!"
-        game.show_bubble(sim_info, text, kind=kind,
-                         fallback=lambda: output("Simulka AI: no bubble (the movie didn't confirm); "
-                                                 "check that Simulka_UI.package is in the Simulka folder"))
+        game.show_bubble(sim_info, text, kind=kind, force=True,
+                         fallback=lambda: output("Simulka AI: no bubble (the game's interface didn't confirm it). "
+                                                 "Details are in SimulkaData/errors.log"))
         output("Simulka AI: %s bubble asked for %s" % (kind, game.full_name(sim_info)))
     except Exception as e:
         core.log_error("bubbletest failed: %r" % (e,))
