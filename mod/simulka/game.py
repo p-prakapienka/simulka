@@ -557,16 +557,30 @@ class _BubbleOwner(object):
     """The game keeps only a weak reference to an alarm's owner, which a plain object() can't have."""
 
 
-class _Balloon(object):
-    """What the game's AddBalloon reads (balloon/balloon_request.py)."""
-    icon = icon_object = overlay = view_offset = rel_track = None
-    duration = BUBBLE_DURATION
+def _put(message, field, value):
+    """The game's protobuf assigns a message field with "="; the standard one needs CopyFrom."""
+    try:
+        setattr(message, field, value)
+    except AttributeError:
+        getattr(message, field).CopyFrom(value)
 
-    def __init__(self, text, thought):
-        from distributor.shared_messages import create_icon_info_msg, IconInfoData
-        self.balloon_type = 0 if thought else 1     # Sims_pb2.AddBalloon THOUGHT_TYPE / SPEECH_TYPE
-        self.priority = 2 if thought else 1
-        self.category_icon = create_icon_info_msg(IconInfoData(), name=raw(text))
+
+def balloon_message(sim_id, text, thought):
+    """The game's AddBalloon message with our text. Built here, not by the game's own AddBalloon
+    class: that one reads more fields with each game update (build 17 broke on "icon_info")."""
+    from protocolbuffers import Sims_pb2, UI_pb2
+    message = Sims_pb2.AddBalloon()
+    message.sim_id = sim_id
+    message.icon_object.manager_id = 0
+    message.icon_object.object_id = 0
+    message.type = Sims_pb2.AddBalloon.THOUGHT_TYPE if thought else Sims_pb2.AddBalloon.SPEECH_TYPE
+    message.priority = Sims_pb2.AddBalloon.THOUGHT_PRIORITY if thought else Sims_pb2.AddBalloon.SPEECH_PRIORITY
+    message.duration = BUBBLE_DURATION
+    icon = UI_pb2.IconInfo()
+    icon.icon.type = icon.icon.group = icon.icon.instance = 0
+    _put(icon, "name", raw(text))
+    _put(message, "category_icon", icon)
+    return message
 
 
 _bubble_owner = _BubbleOwner()
@@ -656,14 +670,16 @@ def show_bubble(sim_info, text, kind="speech", fallback=None, force=False):
             return fail()                # not on this lot (a phone message): nothing to pin it to
         if _bubble_misses[0] >= 2 and not force:
             return fail()                # without our interface file the game would show an empty balloon
-        from balloon.balloon_ops import AddBalloon
+        from distributor.ops import GenericProtocolBufferOp
         from distributor.system import Distributor
+        from protocolbuffers.DistributorOps_pb2 import Operation
         thought = kind == "thought"
-        balloon = _Balloon(BUBBLE_MARKER % ("T" if thought else "S") + _bubble_text(text), thought)
+        message = balloon_message(sim.id, BUBBLE_MARKER % ("T" if thought else "S") + _bubble_text(text), thought)
         sid = str(sim_info.sim_id)
         pending = _bubbles[sid] = {"acked": False}
-        Distributor.instance().add_op(sim, AddBalloon(balloon, sim))
+        Distributor.instance().add_op(sim, GenericProtocolBufferOp(Operation.ADD_BALLOON, message))
     except Exception as e:
+        _bubbles.pop(str(_try(lambda: sim_info.sim_id, "")), None)
         return fail("sending failed: %r" % (e,))
 
     def check():

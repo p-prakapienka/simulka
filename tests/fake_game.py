@@ -15,7 +15,7 @@ import weakref
 COMMANDS = {}
 SHOWN = []      # every dialog/notification shown, in order
 OUTPUT = []     # cheat console lines
-BALLOONS = []   # (first name, balloon request) as the mod sends them
+BALLOONS = []   # (first name, AddBalloon message) as the mod sends them
 ALARMS = []
 
 
@@ -241,16 +241,38 @@ _mod("ui.ui_dialog", UiDialog=UiDialog, UiDialogOk=UiDialogOk, UiDialogOkCancel=
 _mod("ui.ui_dialog_generic", UiDialogTextInputOkCancel=UiDialogTextInputOkCancel)
 _mod("ui.ui_dialog_notification", UiDialogNotification=UiDialogNotification)
 _mod("distributor")
-_mod("distributor.shared_messages", IconInfoData=lambda obj_instance=None: ("icon", obj_instance),
-     create_icon_info_msg=lambda icon, name=None, desc=None, tooltip=None: types.SimpleNamespace(icon=icon, name=name))
+_mod("distributor.shared_messages", IconInfoData=lambda obj_instance=None: ("icon", obj_instance))
 
 
-class AddBalloon:  # like balloon/balloon_ops.py: reads all of these
-    def __init__(self, balloon_request, sim):
-        r = balloon_request
-        self.fields = (r.icon, r.icon_object, r.overlay, r.balloon_type, r.priority, r.duration,
-                       r.view_offset, r.category_icon, r.rel_track)
-        self.request, self.sim_id = r, sim.id
+# Messages to the game's interface. Only the fields the game's .proto files have can be set.
+class ResourceKey:
+    __slots__ = ("type", "group", "instance")
+
+
+class ManagerObjectId:
+    __slots__ = ("object_id", "manager_id")
+
+
+class IconInfo:
+    __slots__ = ("name", "icon", "desc", "icon_object", "tooltip")
+
+    def __init__(self):
+        self.icon = ResourceKey()
+
+
+class AddBalloonMessage:
+    __slots__ = ("sim_id", "icon", "icon_sim_id", "overlay", "type", "priority", "duration",
+                 "icon_object", "category_icon", "view_offset_override", "rel_track")
+    THOUGHT_TYPE, SPEECH_TYPE = 0, 1
+    SPEECH_PRIORITY, THOUGHT_PRIORITY = 1, 2
+
+    def __init__(self):
+        self.icon_object = ManagerObjectId()
+
+
+class GenericProtocolBufferOp:
+    def __init__(self, type_constant, protocol_buffer, block_on_task_owner=True):
+        self.type_constant, self.protocol_buffer = type_constant, protocol_buffer
 
 
 class Distributor:
@@ -259,12 +281,24 @@ class Distributor:
         return cls()
 
     def add_op(self, obj, op):
-        BALLOONS.append((obj.sim_info.first_name, op.request))
+        assert op.type_constant == "ADD_BALLOON" and op.protocol_buffer.sim_id == obj.id
+        BALLOONS.append((obj.sim_info.first_name, op.protocol_buffer))
 
 
+class NewerAddBalloon:
+    """The game's own balloon class wants more with each update; the mod must not use it."""
+    def __init__(self, balloon_request, sim):
+        balloon_request.field_of_the_next_update
+
+
+_mod("distributor.ops", GenericProtocolBufferOp=GenericProtocolBufferOp)
 _mod("distributor.system", Distributor=Distributor)
 _mod("balloon")
-_mod("balloon.balloon_ops", AddBalloon=AddBalloon)
+_mod("balloon.balloon_ops", AddBalloon=NewerAddBalloon)
+_mod("protocolbuffers")
+_mod("protocolbuffers.Sims_pb2", AddBalloon=AddBalloonMessage)
+_mod("protocolbuffers.UI_pb2", IconInfo=IconInfo)
+_mod("protocolbuffers.DistributorOps_pb2", Operation=types.SimpleNamespace(ADD_BALLOON="ADD_BALLOON"))
 
 
 # ---------------------------------------------------------------- timers

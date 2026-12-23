@@ -360,7 +360,7 @@ class PlayTests(unittest.TestCase):
         self.wait_for_dialog(len(g.SHOWN) + 1)
         self.assertEqual(self.bubbles("Alex"), ["[SIMULKA:S]Why did the chicken cross the road?"])
         self.assertEqual(self.bubbles("Mia"), ["[SIMULKA:S]Reply from gemini"])
-        self.assertEqual((g.BALLOONS[0][1].balloon_type, g.BALLOONS[0][1].duration), (1, game.BUBBLE_DURATION))
+        self.assertEqual((g.BALLOONS[0][1].type, g.BALLOONS[0][1].duration), (1, game.BUBBLE_DURATION))
         self.assertTrue(any(d.title_text() == "Mia Chen" for d in g.SHOWN))   # the wall still has it
 
     def test_bubble_confirmed_by_the_movie(self):
@@ -418,7 +418,7 @@ class PlayTests(unittest.TestCase):
         g.click(g.ALEX, g.MIA, "Simulka AI: Thoughts")
         self.thought_window(0)
         self.assertEqual(self.bubbles("Mia"), ["[SIMULKA:T]Thought from gemini: I should call Mom."])
-        self.assertEqual(g.BALLOONS[-1][1].balloon_type, 0)
+        self.assertEqual(g.BALLOONS[-1][1].type, 0)
 
     def test_phone_reply_has_no_bubbles(self):
         flows.show_bubbles(g.ALEX, g.MIA, {"actor_line": "Hi", "reply": "Hey"}, nearby=False)

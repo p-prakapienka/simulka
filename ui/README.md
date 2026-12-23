@@ -15,6 +15,8 @@ things the game shows above Sims could be missing.
 1. Python (`game.show_bubble`) sends the game's own `AddBalloon` message (the one behind the
    icon balloons above Sims) with `[SIMULKA:S]` (speech) or `[SIMULKA:T]` (thought) + the text
    as the name of its category icon, which the game itself leaves empty.
+   The message is built from the `.proto` classes, not with the game's `AddBalloon` class, whose
+   required fields change with game updates.
 2. The changed `SimBalloon.HandleAddBalloon` spots the marker and draws our bubble (a
    `MovieClip` with a `TextField` in `$TextFont`) inside the balloon element, which the game
    already keeps above the Sim. For those 7 s it asks for a fixed size instead of one that
