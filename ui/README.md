@@ -1,4 +1,4 @@
-# Simulka_UI.package: bubbles above Sims' heads (SIM-007, SIM-034)
+# Simulka_UI.package: bubbles above Sims' heads (SIM-007, SIM-034, SIM-036, SIM-037)
 
 `Simulka_UI.package` holds one resource: the game's own `ObjectBoundElements` interface movie
 (type `0x62ECC59A`, group `0`, instance `0x499F6A94F677B6C7`), with one class changed,
@@ -17,8 +17,10 @@ things the game shows above Sims could be missing.
    as the name of its category icon, which the game itself leaves empty.
    The message is built from the `.proto` classes, not with the game's `AddBalloon` class, whose
    required fields change with game updates.
-2. The changed `SimBalloon.HandleAddBalloon` spots the marker and draws our bubble (a
-   `MovieClip` with a `TextField` in `$TextFont`) inside the balloon element, which the game
+   A speech marker can carry a frame colour, `[SIMULKA:S#A64CC8]`: the colour of the Sim's
+   emotion (`game.MOOD_COLORS`). Without one the frame is white.
+2. The changed `SimBalloon.HandleAddBalloon` spots the marker and draws our bubble (vector
+   shapes and one of the game's own text boxes, see below) inside the balloon element, which the game
    already keeps above the Sim. For those 7 s it asks for a fixed size instead of one that
    shrinks with the camera, and skips the game's icon balloons for that Sim.
 3. It confirms with `PostServerCommand("simulka.bubble_ack", <sim id>)`. The first balloon of
@@ -35,10 +37,21 @@ loaded`, `confirmed one`, `arrived, but without its text`, or `didn't confirm` f
 Up to 0.18.1 the text went through `SetSimHeadline` (the line under a Sim's name). In the real
 game nothing answered, so that route is gone and `SimHeadline` is the game's own again.
 
+## Never create a text box with `new TextField()`
+
+0.18.3 did, and it crashed the game to the desktop after a few bubbles. The crash file ended in
+`LayoutSimulkaBubble`, with the engine looking up a font to measure the text. The game's own
+code never creates text boxes. It only uses ones drawn in the movie, which use the game's built-in
+fonts. So the bubble makes a `HeadlineBusinessDisplay` (a game class that is just an icon, an arrow and
+a multi-line `$TextFont` box, `txtEventName`), hides everything else in it, and uses that box the
+way the game does. Ruffle doesn't show this kind of crash.
+
+The movie can't blur what's behind the bubble, so the "glass" is a see-through panel.
+
 ## Rebuilding (on a PC with the game)
 
 The changed `SimBalloon.as` is the game's own code with our additions, so it is **not** in
-this public repository. It's kept with the research files (the 0.18.2 version
+this public repository. It's kept with the research files (the 0.18.4 version
 of the file).
 
 The class can be tried without the game: put it in a copy of the movie with the art removed

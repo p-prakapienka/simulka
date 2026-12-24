@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS = os.path.dirname(os.path.abspath(__file__))
@@ -358,10 +359,24 @@ class PlayTests(unittest.TestCase):
         g.click(g.ALEX, g.MIA, "Simulka AI: Quick Chat...")
         g.SHOWN[-1].press("Tell a joke")
         self.wait_for_dialog(len(g.SHOWN) + 1)
-        self.assertEqual(self.bubbles("Alex"), ["[SIMULKA:S]Why did the chicken cross the road?"])
-        self.assertEqual(self.bubbles("Mia"), ["[SIMULKA:S]Reply from gemini"])
+        self.assertEqual(self.bubbles("Alex"), ["[SIMULKA:S#A64CC8]Why did the chicken cross the road?"])
+        self.assertEqual(self.bubbles("Mia"), ["[SIMULKA:S#A64CC8]Reply from gemini"])
         self.assertEqual((g.BALLOONS[0][1].type, g.BALLOONS[0][1].duration), (1, game.BUBBLE_DURATION))
         self.assertTrue(any(d.title_text() == "Mia Chen" for d in g.SHOWN))   # the wall still has it
+
+    def test_bubble_frame_has_the_colour_of_the_emotion(self):
+        """SIM-036: purple for Playful; a plain frame for Fine, unknown moods and thoughts."""
+        def mood(name):
+            return mock.patch.object(type(g.MIA), "get_mood", lambda self: type(name, (), {}))
+        for name, marker in (("Mood_Playful", "S#A64CC8"), ("Mood_Angry", "S#D9372B"),
+                             ("Mood_Fine", "S"), ("Mood_FromSomeNewPack", "S")):
+            with mood(name):
+                game.show_bubble(g.MIA, "Hi!")
+            self.assertEqual(self.bubbles()[-1], "[SIMULKA:%s]Hi!" % marker)
+        game.show_bubble(g.MIA, "Hi!", "thought")
+        self.assertEqual(self.bubbles()[-1], "[SIMULKA:T]Hi!")
+        for color in game.MOOD_COLORS.values():
+            self.assertRegex(color, "^[0-9A-F]{6}$")            # the movie reads exactly 6 hex digits
 
     def test_bubble_confirmed_by_the_movie(self):
         fell_back = []
@@ -412,7 +427,7 @@ class PlayTests(unittest.TestCase):
         self.assertEqual((fell_back, g.BALLOONS), ([1], []))
         game.show_bubble(g.MIA, "word " * 100)
         text = self.bubbles()[-1]
-        self.assertTrue(text.endswith("\u2026") and len(text) == len("[SIMULKA:S]") + game.BUBBLE_MAX_CHARS)
+        self.assertTrue(text.endswith("\u2026") and len(text) == len("[SIMULKA:S#A64CC8]") + game.BUBBLE_MAX_CHARS)
 
     def test_thought_also_in_a_cloud(self):
         g.click(g.ALEX, g.MIA, "Simulka AI: Thoughts")

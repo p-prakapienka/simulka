@@ -547,10 +547,31 @@ def notify(title, text, sim_info=None, speech=False):
 # No confirmation in time (no package, another game version, another mod with the same
 # interface file): the fallback runs, and errors.log says what was found. See ui/README.md.
 
-BUBBLE_MARKER = "[SIMULKA:%s]"   # %s is S (speech) or T (thought); the movie looks for exactly this
+BUBBLE_MARKER = "[SIMULKA:%s]"   # %s is S (speech) or T (thought), S#RRGGBB with a frame colour; the movie looks for exactly this
 BUBBLE_DURATION = 6.625          # also how the movie recognises our balloon if its text got lost
 BUBBLE_ACK_WAIT_SECONDS = 3.0
 BUBBLE_MAX_CHARS = 280
+
+
+# SIM-036: the speech bubble's frame takes the colour of the Sim's emotion, as the game shows it.
+# The game keeps its own colours on the interface side only, so these are matched by eye.
+MOOD_COLORS = {
+    "happy": "3FAE49", "confident": "2F7FD0", "energized": "8CC63F", "flirty": "F0609E",
+    "focused": "6A5FC1", "inspired": "1FB5AD", "playful": "A64CC8", "sad": "3A5BA0",
+    "angry": "D9372B", "stressed": "E8772E", "tense": "E8772E", "embarrassed": "E3B022",
+    "uncomfortable": "C98A3B", "bored": "8A8F98", "dazed": "9AA86A", "scared": "4B3F72",
+}
+
+
+def mood_color(sim_info):
+    """RRGGBB for the Sim's current emotion, or "" (plain white frame) for Fine and unknown ones."""
+    sim = sim_instance(sim_info)
+    for owner in (sim, sim_info):
+        mood = _try(lambda: owner.get_mood()) if owner is not None else None
+        if mood is not None:
+            words = _try(lambda: mood.__name__.lower().split("_"), [])
+            return next((MOOD_COLORS[w] for w in words if w in MOOD_COLORS), "")
+    return ""
 
 
 class _BubbleOwner(object):
@@ -674,7 +695,9 @@ def show_bubble(sim_info, text, kind="speech", fallback=None, force=False):
         from distributor.system import Distributor
         from protocolbuffers.DistributorOps_pb2 import Operation
         thought = kind == "thought"
-        message = balloon_message(sim.id, BUBBLE_MARKER % ("T" if thought else "S") + _bubble_text(text), thought)
+        color = "" if thought else _try(lambda: mood_color(sim_info), "")
+        marker = BUBBLE_MARKER % ("T" if thought else "S#" + color if color else "S")
+        message = balloon_message(sim.id, marker + _bubble_text(text), thought)
         sid = str(sim_info.sim_id)
         pending = _bubbles[sid] = {"acked": False}
         Distributor.instance().add_op(sim, GenericProtocolBufferOp(Operation.ADD_BALLOON, message))
