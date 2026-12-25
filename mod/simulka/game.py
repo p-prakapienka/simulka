@@ -608,7 +608,8 @@ _bubble_owner = _BubbleOwner()
 _bubble_alarms = set()   # the game cancels an alarm as soon as nobody holds its handle
 _bubbles = {}            # sim id (str) -> the bubble waiting for its confirmation
 _bubble_noted = set()
-_bubble_misses = [0]     # after two without any confirmation: stop until the next game start
+_bubble_misses = [0]     # after two, if our interface file never answered: stop until the next game start
+_bubble_movie = [False]  # it answered since the game started, so it is loaded
 
 
 def _note_once(text):
@@ -620,7 +621,7 @@ def _note_once(text):
 
 def bubble_ack(sim_id=""):
     """The UI movie confirms that our bubble is on screen (command simulka.bubble_ack)."""
-    _bubble_misses[0] = 0
+    _bubble_movie[0] = True
     _note_once("bubbles: OK, the game's interface confirmed one")
     pending = _bubbles.get(str(sim_id))
     if pending is not None:
@@ -632,7 +633,7 @@ def ui_hello(what=""):
     if str(what) == "notext":
         _note_once("bubbles: the balloon arrived, but without its text")
     else:
-        _bubble_misses[0] = 0
+        _bubble_movie[0] = True
         _note_once("bubbles: our interface file is loaded")
 
 
@@ -689,7 +690,7 @@ def show_bubble(sim_info, text, kind="speech", fallback=None, force=False):
         sim = sim_instance(sim_info) if sim_info is not None and text else None
         if sim is None or _try(lambda: sim.is_hidden(), False):
             return fail()                # not on this lot (a phone message): nothing to pin it to
-        if _bubble_misses[0] >= 2 and not force:
+        if _bubble_misses[0] >= 2 and not _bubble_movie[0] and not force:
             return fail()                # without our interface file the game would show an empty balloon
         from distributor.ops import GenericProtocolBufferOp
         from distributor.system import Distributor

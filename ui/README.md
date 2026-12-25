@@ -26,9 +26,9 @@ things the game shows above Sims could be missing.
 3. It confirms with `PostServerCommand("simulka.bubble_ack", <sim id>)`. The first balloon of
    any kind after loading also sends `simulka.ui_hello loaded`, and a balloon of ours that
    arrives without its text sends `simulka.ui_hello notext`.
-4. Without a confirmation within 3 s the caller's fallback runs. After two misses and no sign
-   of the movie, Python stops sending until the next game start, because the game's own movie
-   would show an empty balloon. Replies and thoughts always go to the top-right notifications too.
+4. Without a confirmation within 3 s the caller's fallback runs. If two are missed and the
+   movie hasn't answered at all since the game started, Python stops sending until the next start,
+   because the game's own movie would show an empty balloon. Once it has answered, misses don't count. Replies and thoughts always go to the top-right notifications too.
 
 `SimulkaData/errors.log` says what happened, one line each per game start: `our interface file is
 loaded`, `confirmed one`, `arrived, but without its text`, or `didn't confirm` followed by a

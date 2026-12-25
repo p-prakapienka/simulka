@@ -16,7 +16,7 @@ Nothing to install besides the mod. Player instructions: `docs/INSTALL_EN.md`,
 | Path | What |
 |---|---|
 | `mod/simulka/interactions.py` | Click-menu options on Sims (built in Python, added via `super_affordances`) |
-| `mod/simulka/flows.py` | What each menu option does: text boxes, reply window, settings, onboarding |
+| `mod/simulka/flows.py` | What each menu option does: text boxes, replies, settings, onboarding |
 | `mod/simulka/texts.py` | Interface text, English and Russian |
 | `mod/simulka/commands.py` | Cheat-console backup (`chat`, `chat.settings`, `chat.status`, `chat.menu`) |
 | `mod/simulka/game.py` | Everything that touches the game API: Sim context, dialogs, timer (game imports inside functions). Memory is kept per save slot; a hook on `PersistenceService.save_game_gen` copies it into whatever slot the game is saved to (Save As, saving over another game, autosave), and slot 0 (the temporary save made for travel) keeps the real slot |

@@ -47,6 +47,7 @@ class PlayTests(unittest.TestCase):
         game._bubbles.clear()
         game._bubble_noted.clear()
         game._bubble_misses[0] = 0
+        game._bubble_movie[0] = False
         fake_ai.BEHAVIOUR.clear()
         ai.CHAIN.__init__()
         ai.RETRY_DELAYS[:] = [0.0, 0.0]
@@ -412,6 +413,14 @@ class PlayTests(unittest.TestCase):
         game.show_bubble(g.MIA, "Hi!")
         self.assertEqual(len(g.BALLOONS), 4)
 
+    def test_missed_bubbles_dont_switch_them_off_once_the_movie_answered(self):
+        """Build 19: two bubbles in a row on Sims out of view, and no more until the game restarted."""
+        g.COMMANDS["simulka.ui_hello"]("loaded", _connection=1)
+        for _ in range(5):
+            game.show_bubble(g.MIA, "Hi!")
+            g.run_timers()
+        self.assertEqual(len(g.BALLOONS), 5)
+
     def test_newer_bubble_on_the_same_sim(self):
         fell_back = []
         for text in ("one", "two"):
@@ -564,8 +573,8 @@ class PlayTests(unittest.TestCase):
         self.assertEqual(box.last_msg.text_input[0].height, 120)   # a few lines, not one
         box.type_and_ok("Hey, want to paint?")
 
-        reply = self.wait_for_dialog(4)
-        # both lines also go to the notification wall, as the Sims speaking
+        self.wait_for_dialog(3)
+        # both lines go to the notification wall, as the Sims speaking
         said, answered = g.SHOWN[1], g.SHOWN[2]
         speech = g.UiDialogNotification.UiDialogNotificationVisualType.SPEECH
         self.assertEqual((said.title_text(), said.body_text(), said.visual_type), ("Alex Rivera", "Hey, want to paint?", speech))
@@ -573,20 +582,18 @@ class PlayTests(unittest.TestCase):
         self.assertEqual(answered.body_text(), "Reply from gemini\n(Mia wants to laugh)")
         self.assertIs(said.icon[1], g.ALEX.get_sim_instance())      # each with the speaker's portrait
         self.assertIs(answered.icon[1], g.MIA.get_sim_instance())
-        self.assertEqual(reply.title_text(), "Mia Chen (playful)")
-        self.assertIn("Alex: Hey, want to paint?", reply.body_text())
-        self.assertIn("Mia: Reply from gemini", reply.body_text())
-        self.assertEqual((reply.text_ok(), reply.text_cancel()), ("Reply", "Close"))
-        self.assertEqual(reply.icon[0], "icon")
+        self.assertEqual(self.bubbles("Alex") + self.bubbles("Mia"),
+                         ["[SIMULKA:S#A64CC8]Hey, want to paint?", "[SIMULKA:S#A64CC8]Reply from gemini"])
         prompt = fake_ai.CALLS[-1][1]["messages"][1]["content"]
         for needle in ("Goofball", "Snob", "Hot Headed", "Painter level 4", "friendship 42/100",
                        "Good Friends", "Painter's Loft", "Willow Creek", "Tuesday", "18:05"):
             self.assertIn(needle, prompt)
 
-        reply.ok()  # "Reply" opens the text box again
+        self.assertEqual(len(g.SHOWN), 3)    # SIM-038: and no window in the middle
+        g.click(g.ALEX, g.MIA, "Simulka AI: Talk...")
         self.assertEqual(g.SHOWN[-1].body_text(), "What does Alex say to Mia?")
         g.SHOWN[-1].type_and_ok("Sure, let's go.")
-        self.wait_for_dialog(8)
+        self.wait_for_dialog(6)
         self.assertIn("Hey, want to paint?", fake_ai.CALLS[-1][1]["messages"][1]["content"])  # memory
         self.assertIsNone(game._alarm[0])  # the answer timer stops when idle
 
@@ -594,17 +601,11 @@ class PlayTests(unittest.TestCase):
         settings.set_value("language", "Russian")
         g.click(g.ALEX, g.MIA, "Симулька AI: Сказать...")
         g.SHOWN[-1].type_and_ok("Привет!")
-        reply = self.wait_for_dialog(4)
-        self.assertEqual(reply.title_text(), "Mia Chen (игривое настроение)")
-        self.assertIn("(Mia хочет рассмеяться)", reply.body_text())
+        self.wait_for_dialog(3)
         self.assertEqual(g.SHOWN[2].body_text(), "Reply from gemini\n(Mia хочет рассмеяться)")
-        self.assertEqual((reply.text_ok(), reply.text_cancel()), ("Ответить", "Закрыть"))
 
-    def test_every_mood_and_gesture_has_both_languages(self):
+    def test_every_gesture_has_both_languages(self):
         from simulka import texts
-        for mood in ai.MOODS:
-            self.assertIn("mood_" + mood, texts.EN)
-            self.assertIn("mood_" + mood, texts.RU)
         for action in ai.ACTIONS[1:]:
             self.assertIn("action_" + action, texts.EN)
             self.assertIn("action_" + action, texts.RU)
@@ -627,8 +628,9 @@ class PlayTests(unittest.TestCase):
                                                 "Talk about the weather", "Discuss interests", "Ask about hobbies",
                                                 "Ask what they dream about", "Cancel"])
         menu.press("Tell a joke")
-        reply = self.wait_for_dialog(2)
-        self.assertIn("Alex: Why did the chicken", reply.body_text())
+        self.wait_for_dialog(3)
+        self.assertEqual([(d.title_text(), d.body_text().split("\n")[0]) for d in g.SHOWN[1:]],
+                         [("Alex Rivera", "Why did the chicken cross the road?"), ("Mia Chen", "Reply from gemini")])
         self.assertIn("tells Mia Chen a joke", fake_ai.CALLS[-1][1]["messages"][1]["content"])
 
     def test_ai_failure_shows_message(self):
@@ -931,8 +933,9 @@ class PlayTests(unittest.TestCase):
         for name in ("chat", "chat.joke", "chat.settings", "chat.status", "chat.test", "chat.menu", "chat.help"):
             self.assertIn(name, g.COMMANDS)
         g.COMMANDS["chat"]("Mia", "Hello", "there", _connection=1)
-        reply = self.wait_for_dialog(1)
-        self.assertIn("Alex: Hello there", reply.body_text())
+        self.wait_for_dialog(2)
+        self.assertEqual([d.title_text() for d in g.SHOWN], ["Alex Rivera", "Mia Chen"])
+        self.assertEqual(g.SHOWN[0].body_text(), "Hello there")
         g.COMMANDS["chat.status"](_connection=1)
         joined = "\n".join(g.OUTPUT)
         self.assertIn("secure connections: ok", joined)

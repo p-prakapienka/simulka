@@ -16,7 +16,6 @@ EN = {
     "send": "Say it",
     "cancel": "Cancel",
     "close": "Close",
-    "reply": "Reply",
     "ok": "OK",
     "thinking": "{target} is thinking...",
 
@@ -127,14 +126,8 @@ EN = {
     "thought_title": "{name} thinks...",
     "no_thought": "Couldn't hear what {name} is thinking: {error}",
 
-    # reply window: moods and gestures chosen by the AI
-    "reply_title": "{name} ({mood})",
+    # reply: the gesture chosen by the AI
     "wants": "({name} wants to {action})",
-    "mood_happy": "happy", "mood_flirty": "flirty", "mood_confident": "confident",
-    "mood_playful": "playful", "mood_energized": "energized", "mood_focused": "focused",
-    "mood_inspired": "inspired", "mood_fine": "fine", "mood_bored": "bored", "mood_sad": "sad",
-    "mood_angry": "angry", "mood_tense": "tense", "mood_embarrassed": "embarrassed",
-    "mood_uncomfortable": "uncomfortable", "mood_dazed": "dazed", "mood_scared": "scared",
     "action_hug": "hug", "action_kiss": "kiss", "action_high_five": "high five",
     "action_laugh": "laugh", "action_cry": "cry", "action_slap": "slap",
     "action_walk_away": "walk away", "action_dance": "dance", "action_shrug": "shrug",
@@ -170,7 +163,6 @@ RU = {
     "send": "Сказать",
     "cancel": "Отмена",
     "close": "Закрыть",
-    "reply": "Ответить",
     "ok": "ОК",
     "thinking": "{target} думает...",
 
@@ -281,15 +273,8 @@ RU = {
     "thought_title": "{name} думает...",
     "no_thought": "Не получилось узнать, о чём думает {name}: {error}",
 
-    # окно ответа: настроение и жест, которые выбрал ИИ
-    "reply_title": "{name} ({mood} настроение)",
+    # ответ: жест, который выбрал ИИ
     "wants": "({name} хочет {action})",
-    "mood_happy": "счастливое", "mood_flirty": "кокетливое", "mood_confident": "уверенное",
-    "mood_playful": "игривое", "mood_energized": "бодрое", "mood_focused": "сосредоточенное",
-    "mood_inspired": "вдохновлённое", "mood_fine": "спокойное", "mood_bored": "скучающее",
-    "mood_sad": "грустное", "mood_angry": "злое", "mood_tense": "напряжённое",
-    "mood_embarrassed": "смущённое", "mood_uncomfortable": "неловкое", "mood_dazed": "ошеломлённое",
-    "mood_scared": "испуганное",
     "action_hug": "обнять", "action_kiss": "поцеловать", "action_high_five": "дать пять",
     "action_laugh": "рассмеяться", "action_cry": "заплакать", "action_slap": "дать пощёчину",
     "action_walk_away": "уйти", "action_dance": "потанцевать", "action_shrug": "пожать плечами",

@@ -50,7 +50,7 @@ def start_quick(actor_info, target_info, nearby=True):
 
 
 def send(actor_info, target_info, style, message, nearby=True, on_done=None):
-    """Ask the AI in the background; shows the reply window when it's ready."""
+    """Ask the AI in the background; shows the reply when it's ready."""
     request = game.chat_request(actor_info, target_info, style=style, message=message, nearby=nearby)
     game.run_in_background(lambda: ai.chat(request),
                            on_done or (lambda resp: show_reply(actor_info, target_info, resp, nearby)))
@@ -65,17 +65,6 @@ def gesture_line(target_info, resp):
     if not action or action == "none":
         return ""
     return t("wants", name=target_info.first_name, action=t("action_" + action))
-
-
-def format_reply(actor_info, target_info, resp):
-    lines = []
-    if resp.get("actor_line"):
-        lines.append("%s: %s" % (actor_info.first_name, resp["actor_line"]))
-    lines.append("%s: %s" % (target_info.first_name, resp.get("reply", "...")))
-    gesture = gesture_line(target_info, resp)
-    if gesture:
-        lines.append(gesture)
-    return "\n\n".join(lines)
 
 
 def post_to_wall(actor_info, target_info, resp):
@@ -99,17 +88,14 @@ def show_bubbles(actor_info, target_info, resp, nearby=True):
 
 
 def show_reply(actor_info, target_info, resp, nearby=True):
+    """SIM-038: only bubbles and the top-right corner. A window in the middle would cover the
+    bubbles and use up their time on screen. Errors still get a window."""
     if not resp.get("ok"):
         game.show_ok(t("error_title"), t("no_answer", target=target_info.first_name,
                                          error=resp.get("error", "?")), ok=t("ok"))
         return
     post_to_wall(actor_info, target_info, resp)
     show_bubbles(actor_info, target_info, resp, nearby)
-    mood = resp.get("mood", "fine")
-    title = t("reply_title", name=game.full_name(target_info), mood=t("mood_" + mood))
-    game.show_ok_cancel(title, format_reply(actor_info, target_info, resp), t("reply"), t("close"),
-                        on_ok=lambda: start_talk(actor_info, target_info, nearby),
-                        sim_info=target_info)
 
 
 # ----------------------------------------------------------------- thoughts (SIM-019)
