@@ -184,6 +184,10 @@ def _install_zone_hook():
             except Exception as e:
                 core.log_error("save hook failed: %r" % (e,))
             try:
+                game.save_id()   # SIM-042: know the save before Sims travel or move house
+            except Exception as e:
+                core.log_error("could not note the save: %r" % (e,))
+            try:
                 from simulka import flows
                 flows.announce_version()
             except Exception as e:

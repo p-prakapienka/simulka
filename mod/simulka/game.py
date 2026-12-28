@@ -329,26 +329,7 @@ def setting():
     return ctx
 
 
-_last_save = {"id": None, "household": None}
-
-
-def _current_key():
-    """(memory key, household) of the loaded game, without changing anything.
-
-    The key is the save slot, or "household_<id>" while a new game has no slot yet. Travel
-    saves the game into a temporary slot 0; if the game then reports slot 0, keep the real
-    slot this household was using."""
-    import services
-    from simulka import ai
-    slot = _try(lambda: services.get_persistence_service().get_save_slot_proto_buff().slot_id)
-    household = _try(lambda: services.active_household_id(), 0) or 0
-    if slot:
-        return str(slot), household
-    last = _last_save
-    if household and last["household"] == household and last["id"] \
-            and not str(last["id"]).startswith(ai.UNSAVED_PREFIX):
-        return str(last["id"]), household
-    return ai.UNSAVED_PREFIX + str(household), household
+_last_save = {"id": None, "household": None, "sims": None}   # the game played last, see _current_key
 
 
 def _all_sim_ids():
@@ -357,48 +338,83 @@ def _all_sim_ids():
             if getattr(i, "sim_id", None)]
 
 
+def _is_last_game(household, sims):
+    """Is the loaded game the one in _last_save? By its Sims: their ids differ between games, while
+    the household changes within one game (Sims move out, the player switches households)."""
+    last = _last_save
+    if not last["id"]:
+        return False
+    if last.get("sims") and sims:
+        return 2 * len(last["sims"] & sims) >= min(len(last["sims"]), len(sims))
+    return bool(household) and last["household"] == household
+
+
+def _current_key():
+    """(memory key, household, Sims) of the loaded game, without changing anything.
+
+    The key is the save slot, or "household_<id>" while a new game has no slot yet. Travel and
+    moving house save the game into a temporary slot 0; if the game then reports slot 0, it keeps
+    the key it had."""
+    import services
+    from simulka import ai
+    slot = _try(lambda: services.get_persistence_service().get_save_slot_proto_buff().slot_id)
+    household = _try(lambda: services.active_household_id(), 0) or 0
+    sims = set(_all_sim_ids())
+    if slot:
+        return str(slot), household, sims
+    if _is_last_game(household, sims):
+        return str(_last_save["id"]), household, sims
+    return ai.UNSAVED_PREFIX + str(household), household, sims
+
+
+def _remember_game(key, household, sims):
+    _last_save.update(id=key, household=household, sims=sims)
+
+
 def save_id():
     """Which game's memory to use: the save slot, or the household while a new game has no slot yet.
+    Also called after every loading screen, so the slot is known before Sims travel or move.
 
     Saving moves the memory along by itself (see install_save_hook). This also covers a game
     saved while the hook wasn't there: a new game's first save, "Save As", and memory that
-    versions up to 0.13.0 left under an older slot."""
+    older versions left behind."""
     from simulka import ai
-    key, household = _current_key()
-    last = _last_save
-    same_game = last["household"] == household and household
+    key, household, sims = _current_key()
     try:
-        ai.carry_over_memory(last["id"] if same_game else None, key, household)
+        ai.carry_over_memory(_last_save["id"] if _is_last_game(household, sims) else None, key, household)
         if not key.startswith(ai.UNSAVED_PREFIX):
-            ai.adopt_lost_memory(key, _all_sim_ids())
+            ai.adopt_lost_memory(key, sims)
+            ai.recover_memory(key, sims)
     except Exception as e:
         core.log_error("could not carry memory over to save %s: %r" % (key, e))
-    last["id"], last["household"] = key, household
+    _remember_game(key, household, sims)
     return key
 
 
 def _after_save(before, save_game_data):
     from simulka import ai
+    key, household, sims = before
     slot = getattr(save_game_data, "slot_id", 0)
     targets = [str(t) for t in (slot, getattr(save_game_data, "auto_save_slot_id", None)) if t]
-    if not targets:
-        return  # slot 0: the temporary save the game makes when Sims travel
-    ai.follow_save(before[0], targets)
-    _last_save["id"], _last_save["household"] = targets[0], before[1]
+    if targets:
+        ai.follow_save(key, targets, sims)
+        key = targets[0]
+    _remember_game(key, household, sims)   # slot 0 is the temporary save for travel: still the same game
+
+
+_save_hooked = []
 
 
 def install_save_hook():
     """Notes and conversations follow the game into whatever slot it is saved to ("Save",
     "Save As", saving over another game, autosave), at the moment it is saved. Before this,
-    they only followed when the notes were opened again before leaving that game."""
+    they only followed when the notes were opened again before leaving that game.
+    Another mod may have wrapped the same function in its own way; ours goes around it."""
     import inspect
     from services.persistence_service import PersistenceService
     original = PersistenceService.save_game_gen
-    if getattr(original, "_simulka", False):
+    if _save_hooked or getattr(original, "_simulka", False):
         return True
-    if not inspect.isgeneratorfunction(original):
-        core.log_error("save hook: the game's save_game_gen is not what Simulka expects; not hooked")
-        return False
 
     def save_game_gen(self, timeline, save_game_data, *args, **kwargs):
         before = None
@@ -406,7 +422,9 @@ def install_save_hook():
             before = _current_key()
         except Exception as e:
             core.log_error("save hook: %r" % (e,))
-        result = yield from original(self, timeline, save_game_data, *args, **kwargs)
+        result = original(self, timeline, save_game_data, *args, **kwargs)
+        if inspect.isgenerator(result) or hasattr(result, "__next__"):
+            result = yield from result
         try:
             if before is not None and int(result) == 0:   # SaveGameResult.SUCCESS
                 _after_save(before, save_game_data)
@@ -417,6 +435,7 @@ def install_save_hook():
     save_game_gen._simulka = True
     save_game_gen.__wrapped__ = original
     PersistenceService.save_game_gen = save_game_gen
+    _save_hooked.append(True)
     return True
 
 
@@ -547,10 +566,11 @@ def notify(title, text, sim_info=None, speech=False):
 # No confirmation in time (no package, another game version, another mod with the same
 # interface file): the fallback runs, and errors.log says what was found. See ui/README.md.
 
-BUBBLE_MARKER = "[SIMULKA:%s]"   # %s is S (speech) or T (thought), S#RRGGBB with a frame colour; the movie looks for exactly this
+BUBBLE_MARKER = "[SIMULKA:%s]"   # %s is S (speech) or T (thought), S#RRGGBB with a frame colour, then @seconds; the movie looks for exactly this
 BUBBLE_DURATION = 6.625          # also how the movie recognises our balloon if its text got lost
 BUBBLE_ACK_WAIT_SECONDS = 3.0
 BUBBLE_MAX_CHARS = 280
+BUBBLE_SECONDS = [5, 7, 10, 15, 20, 30]   # SIM-035: the choices in the settings
 
 
 # SIM-036: the speech bubble's frame takes the colour of the Sim's emotion, as the game shows it.
@@ -572,6 +592,15 @@ def mood_color(sim_info):
             words = _try(lambda: mood.__name__.lower().split("_"), [])
             return next((MOOD_COLORS[w] for w in words if w in MOOD_COLORS), "")
     return ""
+
+
+def bubble_seconds():
+    """SIM-035: how long a bubble stays, from the settings."""
+    from simulka import settings
+    try:
+        return min(60, max(3, int(float(str(settings.load().get("bubble_seconds")).replace(",", ".")))))
+    except (TypeError, ValueError, OverflowError):
+        return 7
 
 
 class _BubbleOwner(object):
@@ -628,10 +657,13 @@ def bubble_ack(sim_id=""):
         pending["acked"] = True
 
 
-def ui_hello(what=""):
+def ui_hello(what="", sim_id=""):
     """Our UI movie reports in (command simulka.ui_hello)."""
     if str(what) == "notext":
         _note_once("bubbles: the balloon arrived, but without its text")
+        pending = _bubbles.get(str(sim_id))
+        if pending is not None:
+            pending["again"]()
     else:
         _bubble_movie[0] = True
         _note_once("bubbles: our interface file is loaded")
@@ -697,20 +729,39 @@ def show_bubble(sim_info, text, kind="speech", fallback=None, force=False):
         from protocolbuffers.DistributorOps_pb2 import Operation
         thought = kind == "thought"
         color = "" if thought else _try(lambda: mood_color(sim_info), "")
-        marker = BUBBLE_MARKER % ("T" if thought else "S#" + color if color else "S")
+        marker = BUBBLE_MARKER % (("T" if thought else "S#" + color if color else "S") + "@%d" % bubble_seconds())
         message = balloon_message(sim.id, marker + _bubble_text(text), thought)
         sid = str(sim_info.sim_id)
-        pending = _bubbles[sid] = {"acked": False}
-        Distributor.instance().add_op(sim, GenericProtocolBufferOp(Operation.ADD_BALLOON, message))
+        pending = {"acked": False, "retried": False}
+
+        def send():
+            Distributor.instance().add_op(sim, GenericProtocolBufferOp(Operation.ADD_BALLOON, message))
+
+        def again():
+            """Once more, one time only, if our movie is there but this bubble got lost. True if sent."""
+            if pending["retried"] or not _bubble_movie[0]:
+                return False
+            pending["retried"] = True
+            try:
+                send()
+                return True
+            except Exception as e:
+                core.log_error("bubble not sent again: %r" % (e,))
+                return False
+
+        pending["again"] = again
+        _bubbles[sid] = pending
+        send()
     except Exception as e:
         _bubbles.pop(str(_try(lambda: sim_info.sim_id, "")), None)
         return fail("sending failed: %r" % (e,))
 
     def check():
-        if _bubbles.get(sid) is pending:
-            del _bubbles[sid]
-        elif not pending["acked"]:
+        if _bubbles.get(sid) is not pending:
             return                        # replaced by a newer bubble on this Sim, which has its own check
+        if not pending["acked"] and again():
+            return wait()
+        del _bubbles[sid]
         if pending["acked"]:
             return
         _bubble_misses[0] += 1
@@ -720,10 +771,13 @@ def show_bubble(sim_info, text, kind="speech", fallback=None, force=False):
             _start_bubble_report()
         fail()
 
-    try:
-        _real_time_alarm(BUBBLE_ACK_WAIT_SECONDS, check)
-    except Exception as e:
-        core.log_error("bubble timer failed: %r" % (e,))
+    def wait():
+        try:
+            _real_time_alarm(BUBBLE_ACK_WAIT_SECONDS, check)
+        except Exception as e:
+            core.log_error("bubble timer failed: %r" % (e,))
+
+    wait()
     return True
 
 

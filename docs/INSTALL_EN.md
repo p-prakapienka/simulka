@@ -83,7 +83,7 @@ No card needed. Keep the key private, like a password.
 | **Simulka AI: Memory & Notes…** | Shows what the AI knows about that Sim, including the personality traits it read from the game and their family and close people (spouse, parents, children, best friends, enemies) with how they are related. The AI knows these too, so Sims talk about their real family and friends. Add a note it always remembers about them (*"is secretly afraid of the dark"*), a note for the whole save (*"everyone in town is a vampire"*), delete notes, undo the last exchange, or make them forget the conversation. Works on your own Sim too. |
 | **Simulka AI: Notes** | Shows that Sim's traits, family and close people, and your notes about them in the blue window at the top right, with their portrait, plus the story notes for this save. Nothing to click through: it just shows them. Works on your own Sim too. |
 
-**Click your own Sim** → **Simulka AI: Memory & Notes…** to add or delete notes about your Sim, **Simulka AI: Notes** to read them in the top-right window, or **Simulka AI: Settings…** to change keys, change the language Sims speak, set how often thoughts come up by themselves, or check the connection.
+**Click your own Sim** → **Simulka AI: Memory & Notes…** to add or delete notes about your Sim, **Simulka AI: Notes** to read them in the top-right window, or **Simulka AI: Settings…** to change keys, change the language Sims speak, set how often thoughts come up by themselves and how long bubbles stay, or check the connection.
 
 **Good to know**
 
@@ -92,7 +92,7 @@ No card needed. Keep the key private, like a password.
 * Your household's Sims also share a thought by themselves now and then (about every 15 minutes of play), only while the game is running, not when it's paused. Change it in Settings → **Thoughts by themselves…**: *Off*, *Sometimes* or *Often* (about every 6 minutes). Each thought is one AI reply from your daily free limit.
 * Sometimes a reply comes with a gesture, like *(Mia wants to hug)*. For now it's only text.
 * The free plan gives a few hundred replies a day and resets daily.
-* When the Sims are on your lot, replies appear in speech bubbles above their heads, and thoughts in a cloud, for about 7 seconds. Long replies are shortened in the bubble; the full text is in the top-right corner.
+* When the Sims are on your lot, replies appear in speech bubbles above their heads, and thoughts in a cloud, for 7 seconds. Change it in Settings → **How long bubbles stay…** (5 to 30 seconds). Long replies are shortened in the bubble; the full text is in the top-right corner.
 * Pets don't talk.
 
 ---

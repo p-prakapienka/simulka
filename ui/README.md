@@ -1,4 +1,4 @@
-# Simulka_UI.package: bubbles above Sims' heads (SIM-007, SIM-034, SIM-036, SIM-037)
+# Simulka_UI.package: bubbles above Sims' heads (SIM-007, SIM-034, SIM-036, SIM-037, SIM-040, SIM-041)
 
 `Simulka_UI.package` holds one resource: the game's own `ObjectBoundElements` interface movie
 (type `0x62ECC59A`, group `0`, instance `0x499F6A94F677B6C7`), with one class changed,
@@ -19,14 +19,17 @@ things the game shows above Sims could be missing.
    required fields change with game updates.
    A speech marker can carry a frame colour, `[SIMULKA:S#A64CC8]`: the colour of the Sim's
    emotion (`game.MOOD_COLORS`). Without one the frame is white.
+   `@15` before the `]` is the number of seconds the bubble stays (7 without it).
 2. The changed `SimBalloon.HandleAddBalloon` spots the marker and draws our bubble (vector
    shapes and one of the game's own text boxes, see below) inside the balloon element, which the game
-   already keeps above the Sim. For those 7 s it asks for a fixed size instead of one that
-   shrinks with the camera, and skips the game's icon balloons for that Sim.
+   already keeps above the Sim. While it shows, it asks for a fixed size instead of one that
+   shrinks with the camera, and skips the game's icon balloons for that Sim. Speech bubbles also ask to be 0.2 m higher,
+   because the Sim's head covered the last line.
 3. It confirms with `PostServerCommand("simulka.bubble_ack", <sim id>)`. The first balloon of
    any kind after loading also sends `simulka.ui_hello loaded`, and a balloon of ours that
-   arrives without its text sends `simulka.ui_hello notext`.
-4. Without a confirmation within 3 s the caller's fallback runs. If two are missed and the
+   arrives without its text sends `simulka.ui_hello notext <sim id>`.
+4. Without a confirmation within 3 s (or at once after `notext`) the bubble is sent once more, if the
+   movie has answered before. If that fails too, the caller's fallback runs. If two are missed and the
    movie hasn't answered at all since the game started, Python stops sending until the next start,
    because the game's own movie would show an empty balloon. Once it has answered, misses don't count. Replies and thoughts always go to the top-right notifications too.
 
@@ -46,12 +49,16 @@ fonts. So the bubble makes a `HeadlineBusinessDisplay` (a game class that is jus
 a multi-line `$TextFont` box, `txtEventName`), hides everything else in it, and uses that box the
 way the game does. Ruffle doesn't show this kind of crash.
 
-The movie can't blur what's behind the bubble, so the "glass" is a see-through panel.
+## Only solid shapes in the panel
+
+0.18.4 drew a see-through panel in several layers, with lines around it. The game's renderer showed
+the layers' edges as stripes and stray lines (SIM-040), which Ruffle doesn't. The panel is now solid:
+filled boxes on top of each other, without line styles. Only the soft shadow is see-through.
 
 ## Rebuilding (on a PC with the game)
 
 The changed `SimBalloon.as` is the game's own code with our additions, so it is **not** in
-this public repository. It's kept with the research files (the 0.18.4 version
+this public repository. It's kept with the research files (the 0.18.6 version
 of the file).
 
 The class can be tried without the game: put it in a copy of the movie with the art removed

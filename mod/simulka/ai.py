@@ -441,6 +441,17 @@ def _merge_notes(older, newer):
     return out
 
 
+def _merge_pair(one, two):
+    """Two copies of the same two Sims' conversation: every line once, in the order they were said."""
+    def last(data):
+        return max([line.get("t") or 0 for line in data.get("log", [])] or [0])
+    older, newer = sorted((one, two), key=last)
+    log = list(older.get("log", []))
+    log += [line for line in newer.get("log", []) if line not in log]
+    log.sort(key=lambda line: line.get("t") or 0)
+    return dict(older, **dict(newer, log=log, summary=newer.get("summary") or older.get("summary") or ""))
+
+
 def _merge_memory(src, dst):
     """Copy one save's memory folder into another without losing anything already there."""
     if not os.path.isdir(dst):
@@ -449,8 +460,22 @@ def _merge_memory(src, dst):
         s, d = os.path.join(src, name), os.path.join(dst, name)
         if name == "notes.json":
             _write_json(d, _merge_notes(_read_json(s, {}), _read_json(d, {})))
+        elif name.startswith("pair_") and os.path.exists(d):
+            _write_json(d, _merge_pair(_read_json(s, {}), _read_json(d, {})))
+        elif name == "thoughts.json" and os.path.exists(d):
+            _write_json(d, dict(_read_json(s, {}), **_read_json(d, {})))
         elif os.path.isfile(s) and not name.endswith(".tmp") and not os.path.exists(d):
             shutil.copy2(s, d)
+
+
+def _retire(folder, save_id):
+    """This memory now lives in a save: keep the folder under a name nothing reads. The name can be
+    taken (the same household again), and Windows then refuses to rename (SIM-042)."""
+    base = "%s_moved_to_%s" % (folder, _safe(save_id))
+    name, n = base, 2
+    while os.path.exists(name):
+        name, n = "%s_%d" % (base, n), n + 1
+    os.rename(folder, name)
 
 
 def carry_over_memory(old_save_id, new_save_id, household_id=None):
@@ -467,7 +492,7 @@ def carry_over_memory(old_save_id, new_save_id, household_id=None):
             unsaved = _save_dir(UNSAVED_PREFIX + str(household_id))
             if os.path.isdir(unsaved) and os.listdir(unsaved):
                 _merge_memory(unsaved, new_dir)
-                os.rename(unsaved, "%s_moved_to_%s" % (unsaved, _safe(new_save_id)))
+                _retire(unsaved, new_save_id)
                 core.log_error("memory of the unsaved game moved to save %s" % new_save_id)
                 moved = True
         # 2. The same game saved into another slot ("Save As"): copy, if the new slot has none yet.
@@ -503,11 +528,15 @@ def _set_aside(folder):
     os.rename(folder, spare)
 
 
-def follow_save(old_save_id, new_save_ids):
+def follow_save(old_save_id, new_save_ids, sim_ids=()):
     """The game was just saved into these slots, so each now holds this game: give it this
     game's notes and conversations. A slot saved over another game loses that game's memory
-    with it (one spare copy is kept as save_<slot>_replaced)."""
+    with it (one spare copy is kept as save_<slot>_replaced).
+    sim_ids: the Sims of this game. A slot that already has memory about them is this same game,
+    so memory from before the game had a slot is added to it and never replaces it (SIM-042)."""
     with _lock:
+        ids = set(str(i) for i in sim_ids)
+        unsaved = str(old_save_id).startswith(UNSAVED_PREFIX)
         src = _save_dir(old_save_id)
         has = _has_memory(src)
         done = []
@@ -515,20 +544,26 @@ def follow_save(old_save_id, new_save_ids):
             if str(new_id) == str(old_save_id):
                 continue
             dst = _save_dir(new_id)
+            if (unsaved or not has) and _has_memory(dst) and _sims_in(dst) & ids:
+                if has:
+                    _merge_memory(src, dst)
+                    done.append(str(new_id))
+                continue
             _set_aside(dst)
             if has:
                 _copy_memory(src, dst)
                 done.append(str(new_id))
         if done:
             core.log_error("memory of save %s went with the game to save %s" % (old_save_id, ", ".join(done)))
-            if str(old_save_id).startswith(UNSAVED_PREFIX):
-                os.rename(src, "%s_moved_to_%s" % (src, _safe(done[0])))
+            if unsaved:
+                _retire(src, done[0])
         return bool(done)
 
 
 def _sims_in(folder):
-    """The Sim ids a save's memory is about: from notes.json and the pair_<a>_<b>.json names."""
+    """The Sim ids a save's memory is about: from notes.json, thoughts.json and the pair_<a>_<b>.json names."""
     ids = set(_read_json(os.path.join(folder, "notes.json"), {}).get("sims", {}))
+    ids.update(_read_json(os.path.join(folder, "thoughts.json"), {}))
     for name in os.listdir(folder):
         m = re.match(r"pair_(.+)_(.+)\.json$", name)
         if m:
@@ -565,6 +600,44 @@ def adopt_lost_memory(save_id, sim_ids):
         _copy_memory(best, dst)
         core.log_error("save %s had no memory; brought it from %s" % (save_id, os.path.basename(best)))
         return True
+
+
+def recover_memory(save_id, sim_ids):
+    """SIM-042: up to 0.18.5, moving house made the game look new, and its next save put old or no
+    memory in place of the save's own. What was pushed aside is still in the memory folder: add it
+    back, once, to the save it belongs to. Only folders from before this version are used (listed
+    in recover.json the first time), so notes deleted later don't come back."""
+    with _lock:
+        root = os.path.join(core.data_dir(), "memory")
+        if not os.path.isdir(root):
+            return False
+        list_path = os.path.join(root, "recover.json")
+        left = _read_json(list_path, None)
+        if left is None:
+            left = sorted(n for n in os.listdir(root) if n.startswith("save_")
+                          and (n.endswith("_replaced") or n.startswith("save_" + UNSAVED_PREFIX)))
+            _write_json(list_path, left)
+        ids = set(str(i) for i in sim_ids)
+        dst = _save_dir(save_id)
+        used = []
+        for name in left:
+            folder = os.path.join(root, name)
+            if folder == dst or not os.path.isdir(folder):
+                continue
+            mine = (name == os.path.basename(dst) + "_replaced" if name.endswith("_replaced")
+                    else "_moved_to_" not in name or name.endswith("_moved_to_" + _safe(save_id)))
+            if mine and _sims_in(folder) & ids:
+                used.append(name)
+        used.sort(key=lambda n: -max(os.path.getmtime(os.path.join(root, n, f)) for f in os.listdir(os.path.join(root, n))))
+        for name in used:                     # newest first: each one's notes go before the later ones
+            folder = os.path.join(root, name)
+            _merge_memory(folder, dst)
+            if name.startswith("save_" + UNSAVED_PREFIX) and "_moved_to_" not in name:
+                _retire(folder, save_id)
+        if used:
+            _write_json(list_path, [n for n in left if n not in used])
+            core.log_error("save %s: brought back memory from %s" % (save_id, ", ".join(used)))
+        return bool(used)
 
 
 def _notes_path(save_id):

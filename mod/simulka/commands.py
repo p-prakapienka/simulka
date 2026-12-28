@@ -140,9 +140,9 @@ def bubble_ack_cmd(sim_id="", _connection=None):
 
 
 @sims4.commands.Command("simulka.ui_hello", command_type=sims4.commands.CommandType.Live)
-def ui_hello_cmd(what="", _connection=None):
+def ui_hello_cmd(what="", sim_id="", _connection=None):
     """Sent by our UI movie when the game has loaded it. Not for players."""
-    game.ui_hello(what)
+    game.ui_hello(what, sim_id)
 
 
 @sims4.commands.Command("simulka.bubbletest", command_type=sims4.commands.CommandType.Live)

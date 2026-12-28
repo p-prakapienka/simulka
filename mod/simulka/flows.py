@@ -170,6 +170,19 @@ def ask_thoughts():
                       options, cancel=t("cancel"))
 
 
+# ----------------------------------------------------------------- how long bubbles stay (SIM-035)
+
+def set_bubble_seconds(value):
+    settings.set_value("bubble_seconds", str(value))
+    game.notify(t("name"), t("bubble_time_saved", n=value))
+
+
+def ask_bubble_seconds():
+    options = [(t("seconds", n=n), (lambda n=n: set_bubble_seconds(n))) for n in game.BUBBLE_SECONDS]
+    game.show_choices(t("bubble_time_title"), t("bubble_time_pick", n=game.bubble_seconds()),
+                      options, cancel=t("cancel"))
+
+
 # ----------------------------------------------------------------- memory
 
 MAX_NOTES_SHOWN = 6
@@ -298,7 +311,8 @@ def start_settings(actor_info=None):
     s = settings.load()
     order = " > ".join(p["name"] for p in ai.providers_from_settings(s)) or "-"
     game.show_choices(t("settings_title"), t("settings_text", order=order, language=s.get("language"),
-                                                      thoughts=t("thoughts_" + thought_frequency()), version=version.label()),
+                                                      thoughts=t("thoughts_" + thought_frequency()),
+                                                      bubbles=game.bubble_seconds(), version=version.label()),
                       [(t("set_gemini"), lambda: ask_key("gemini")),
                        (t("set_groq"), lambda: ask_key("groq")),
                        (t("set_zai"), lambda: ask_key("zai")),
@@ -306,6 +320,7 @@ def start_settings(actor_info=None):
                         else t("free_turn_on"), toggle_free_server),
                        (t("set_language"), ask_language),
                        (t("set_thoughts"), ask_thoughts),
+                       (t("set_bubble_time"), ask_bubble_seconds),
                        (t("check"), check_connection),
                        (t("how_key"), lambda: game.show_ok(t("name"), t("how_text"), ok=t("ok")))],
                       cancel=t("close"))

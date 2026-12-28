@@ -69,7 +69,7 @@ EN = {
     "nothing_forget": "There was nothing to forget.",
 
     "settings_title": "Simulka AI Settings",
-    "settings_text": "AI order: {order}\nLanguage: {language}\nThoughts by themselves: {thoughts}\n\nSimulka AI version {version}",
+    "settings_text": "AI order: {order}\nLanguage: {language}\nThoughts by themselves: {thoughts}\nBubbles stay: {bubbles} s\n\nSimulka AI version {version}",
     "loaded": "Simulka AI {version} is ready. Click a Sim to chat.",
     "migrated": "Simulka AI (formerly SimChatter) brought over your AI keys and your Sims' memories.",
     "moved_data": ("Simulka AI moved your keys and your Sims' memories to "
@@ -86,6 +86,11 @@ EN = {
     "free_off": "Free server off.",
     "set_language": "Language Sims speak...",
     "set_thoughts": "Thoughts by themselves...",
+    "set_bubble_time": "How long bubbles stay...",
+    "bubble_time_title": "Bubbles",
+    "bubble_time_pick": "How long should speech bubbles and thought clouds stay above your Sims? Now: {n} seconds.",
+    "bubble_time_saved": "Bubbles stay for {n} seconds.",
+    "seconds": "{n} seconds",
     "thoughts_title": "Thoughts",
     "thoughts_pick": ("How often should your Sims' thoughts come up by themselves in the top-right corner? "
                       "Only Sims of your household who are on the lot, and never while the game is paused. "
@@ -216,7 +221,7 @@ RU = {
     "nothing_forget": "Забывать нечего.",
 
     "settings_title": "Настройки Симульки AI",
-    "settings_text": "Порядок ИИ: {order}\nЯзык: {language}\nМысли сами по себе: {thoughts}\n\nВерсия Симульки AI: {version}",
+    "settings_text": "Порядок ИИ: {order}\nЯзык: {language}\nМысли сами по себе: {thoughts}\nОблачка видны: {bubbles} с\n\nВерсия Симульки AI: {version}",
     "loaded": "Симулька AI {version} готова. Нажмите на сима, чтобы поговорить.",
     "migrated": "Симулька AI (бывший SimChatter) перенесла ваши ключи ИИ и память симов.",
     "moved_data": ("Симулька AI перенесла ваши ключи и память симов в папку "
@@ -233,6 +238,11 @@ RU = {
     "free_off": "Бесплатный сервер отключён.",
     "set_language": "Язык, на котором говорят симы...",
     "set_thoughts": "Мысли сами по себе...",
+    "set_bubble_time": "Время показа облачков...",
+    "bubble_time_title": "Облачка",
+    "bubble_time_pick": "Сколько времени показывать облачка с разговорами и мыслями над симами? Сейчас: {n} секунд.",
+    "bubble_time_saved": "Время показа облачков: {n} секунд.",
+    "seconds": "{n} секунд",
     "thoughts_title": "Мысли",
     "thoughts_pick": ("Как часто мысли ваших симов должны сами появляться в правом верхнем углу? "
                       "Только симы вашей семьи, которые сейчас на участке, и никогда — пока игра на паузе. "

@@ -360,8 +360,8 @@ class PlayTests(unittest.TestCase):
         g.click(g.ALEX, g.MIA, "Simulka AI: Quick Chat...")
         g.SHOWN[-1].press("Tell a joke")
         self.wait_for_dialog(len(g.SHOWN) + 1)
-        self.assertEqual(self.bubbles("Alex"), ["[SIMULKA:S#A64CC8]Why did the chicken cross the road?"])
-        self.assertEqual(self.bubbles("Mia"), ["[SIMULKA:S#A64CC8]Reply from gemini"])
+        self.assertEqual(self.bubbles("Alex"), ["[SIMULKA:S#A64CC8@7]Why did the chicken cross the road?"])
+        self.assertEqual(self.bubbles("Mia"), ["[SIMULKA:S#A64CC8@7]Reply from gemini"])
         self.assertEqual((g.BALLOONS[0][1].type, g.BALLOONS[0][1].duration), (1, game.BUBBLE_DURATION))
         self.assertTrue(any(d.title_text() == "Mia Chen" for d in g.SHOWN))   # the wall still has it
 
@@ -373,9 +373,9 @@ class PlayTests(unittest.TestCase):
                              ("Mood_Fine", "S"), ("Mood_FromSomeNewPack", "S")):
             with mood(name):
                 game.show_bubble(g.MIA, "Hi!")
-            self.assertEqual(self.bubbles()[-1], "[SIMULKA:%s]Hi!" % marker)
+            self.assertEqual(self.bubbles()[-1], "[SIMULKA:%s@7]Hi!" % marker)
         game.show_bubble(g.MIA, "Hi!", "thought")
-        self.assertEqual(self.bubbles()[-1], "[SIMULKA:T]Hi!")
+        self.assertEqual(self.bubbles()[-1], "[SIMULKA:T@7]Hi!")
         for color in game.MOOD_COLORS.values():
             self.assertRegex(color, "^[0-9A-F]{6}$")            # the movie reads exactly 6 hex digits
 
@@ -393,7 +393,7 @@ class PlayTests(unittest.TestCase):
         fell_back = []
         game.show_bubble(g.MIA, "Hi!", "thought", fallback=lambda: fell_back.append(1))
         gc.collect()
-        self.assertEqual((self.bubbles(), fell_back), (["[SIMULKA:T]Hi!"], []))
+        self.assertEqual((self.bubbles(), fell_back), (["[SIMULKA:T@7]Hi!"], []))
         self.assertNotIn("bubble timer failed", self.log())
         g.run_timers()
         self.assertEqual((fell_back, game._bubbles), ([1], {}))
@@ -419,7 +419,38 @@ class PlayTests(unittest.TestCase):
         for _ in range(5):
             game.show_bubble(g.MIA, "Hi!")
             g.run_timers()
-        self.assertEqual(len(g.BALLOONS), 5)
+            g.run_timers()
+        self.assertEqual(len(g.BALLOONS), 10)                   # each one is also sent once more
+
+    def test_lost_bubble_is_sent_once_more(self):
+        """Build 20's log: now and then a bubble "arrived, but without its text"."""
+        fell_back = []
+        g.COMMANDS["simulka.ui_hello"]("loaded", _connection=1)
+        game.show_bubble(g.MIA, "Hi!", fallback=lambda: fell_back.append(1))
+        g.COMMANDS["simulka.ui_hello"]("notext", str(g.MIA.sim_id), _connection=1)
+        self.assertEqual(len(g.BALLOONS), 2)
+        g.COMMANDS["simulka.ui_hello"]("notext", str(g.MIA.sim_id), _connection=1)
+        g.run_timers()
+        self.assertEqual((len(g.BALLOONS), fell_back), (2, [1]))
+        game.show_bubble(g.MIA, "Hi!", fallback=lambda: fell_back.append(2))
+        g.run_timers()                                          # no answer: sent again
+        g.COMMANDS["simulka.bubble_ack"](str(g.MIA.sim_id), _connection=1)
+        g.run_timers()
+        self.assertEqual((len(g.BALLOONS), fell_back), (4, [1]))
+
+    def test_bubble_time_setting(self):
+        """SIM-035: how long bubbles stay is chosen in the settings."""
+        g.click(g.ALEX, g.ALEX, "Simulka AI: Settings...")
+        self.assertIn("Bubbles stay: 7 s", g.SHOWN[-1].body_text())
+        g.SHOWN[-1].press("How long bubbles stay...")
+        self.assertEqual(g.SHOWN[-1].button_labels()[0], "5 seconds")
+        g.SHOWN[-1].press("15 seconds")
+        self.assertEqual(g.SHOWN[-1].body_text(), "Bubbles stay for 15 seconds.")
+        game.show_bubble(g.MIA, "Hi!", "thought")
+        self.assertEqual(self.bubbles(), ["[SIMULKA:T@15]Hi!"])
+        for typed, used in (("2,5", 3), ("900", 60), ("abc", 7), ("", 7), ("nan", 7), ("inf", 7)):
+            settings.set_value("bubble_seconds", typed)
+            self.assertEqual(game.bubble_seconds(), used, typed)
 
     def test_newer_bubble_on_the_same_sim(self):
         fell_back = []
@@ -436,12 +467,12 @@ class PlayTests(unittest.TestCase):
         self.assertEqual((fell_back, g.BALLOONS), ([1], []))
         game.show_bubble(g.MIA, "word " * 100)
         text = self.bubbles()[-1]
-        self.assertTrue(text.endswith("\u2026") and len(text) == len("[SIMULKA:S#A64CC8]") + game.BUBBLE_MAX_CHARS)
+        self.assertTrue(text.endswith("\u2026") and len(text) == len("[SIMULKA:S#A64CC8@7]") + game.BUBBLE_MAX_CHARS)
 
     def test_thought_also_in_a_cloud(self):
         g.click(g.ALEX, g.MIA, "Simulka AI: Thoughts")
         self.thought_window(0)
-        self.assertEqual(self.bubbles("Mia"), ["[SIMULKA:T]Thought from gemini: I should call Mom."])
+        self.assertEqual(self.bubbles("Mia"), ["[SIMULKA:T@7]Thought from gemini: I should call Mom."])
         self.assertEqual(g.BALLOONS[-1][1].type, 0)
 
     def test_phone_reply_has_no_bubbles(self):
@@ -450,7 +481,7 @@ class PlayTests(unittest.TestCase):
 
     def test_bubble_test_command(self):
         g.COMMANDS["simulka.bubbletest"]("thought", "Pizza?", _connection=1)
-        self.assertEqual(self.bubbles("Alex"), ["[SIMULKA:T]Pizza?"])
+        self.assertEqual(self.bubbles("Alex"), ["[SIMULKA:T@7]Pizza?"])
         g.run_timers()
         self.assertIn("no bubble", " ".join(g.OUTPUT))
 
@@ -583,7 +614,7 @@ class PlayTests(unittest.TestCase):
         self.assertIs(said.icon[1], g.ALEX.get_sim_instance())      # each with the speaker's portrait
         self.assertIs(answered.icon[1], g.MIA.get_sim_instance())
         self.assertEqual(self.bubbles("Alex") + self.bubbles("Mia"),
-                         ["[SIMULKA:S#A64CC8]Hey, want to paint?", "[SIMULKA:S#A64CC8]Reply from gemini"])
+                         ["[SIMULKA:S#A64CC8@7]Hey, want to paint?", "[SIMULKA:S#A64CC8@7]Reply from gemini"])
         prompt = fake_ai.CALLS[-1][1]["messages"][1]["content"]
         for needle in ("Goofball", "Snob", "Hot Headed", "Painter level 4", "friendship 42/100",
                        "Good Friends", "Painter's Loft", "Willow Creek", "Tuesday", "18:05"):
@@ -761,7 +792,7 @@ class PlayTests(unittest.TestCase):
             self.assertIn("- is afraid of the dark", g.SHOWN[-1].body_text())
             g.SHOWN[-1].press("Add a note about Mia...")
             g.SHOWN[-1].type_and_ok("likes tea")
-            game._last_save.update(id=None, household=None)   # quit the game, start it again, load
+            game._last_save.update(id=None, household=None, sims=None)   # quit the game, start it again, load
             g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
             self.assertIn("- is afraid of the dark\n- likes tea", g.SHOWN[-1].body_text())
             g.SAVE_SLOT[0] = 32                    # "Save As" a new slot: same game, same notes
@@ -772,12 +803,12 @@ class PlayTests(unittest.TestCase):
             self.assertIn("- likes tea", g.SHOWN[-1].body_text())
         finally:
             g.SAVE_SLOT[0] = 7
-            game._last_save.update(id=None, household=None)
+            game._last_save.update(id=None, household=None, sims=None)
 
     def test_notes_lost_by_older_versions_come_back(self):
         """Notes an older Simulka kept for an unsaved game reappear once that game is loaded."""
         from simulka import game
-        game._last_save.update(id=None, household=None)
+        game._last_save.update(id=None, household=None, sims=None)
         ai.add_note("household_10", "2", "plays the violin")         # left behind by 0.11.0
         ai.add_note("household_10", "world", "The town has a lake")
         ai.add_note("44", "2", "written after saving")
@@ -792,11 +823,11 @@ class PlayTests(unittest.TestCase):
             self.assertEqual(g.SHOWN[-1].body_text().count("plays the violin"), 1)
         finally:
             g.SAVE_SLOT[0] = 7
-            game._last_save.update(id=None, household=None)
+            game._last_save.update(id=None, household=None, sims=None)
 
     def test_another_save_keeps_its_own_notes(self):
         from simulka import game
-        game._last_save.update(id=None, household=None)
+        game._last_save.update(id=None, household=None, sims=None)
         ai.add_note("51", "2", "only in save 51")
         ai.add_note("52", "2", "only in save 52")
         try:
@@ -809,14 +840,14 @@ class PlayTests(unittest.TestCase):
             self.assertNotIn("only in save 51", body)
         finally:
             g.SAVE_SLOT[0] = 7
-            game._last_save.update(id=None, household=None)
+            game._last_save.update(id=None, household=None, sims=None)
 
     # ------------------------------------------------------------ notes follow the game when it is saved
     def fresh_memory(self):
         import shutil
         from simulka import game
         shutil.rmtree(os.path.join(core.data_dir(), "memory"), ignore_errors=True)
-        game._last_save.update(id=None, household=None)
+        game._last_save.update(id=None, household=None, sims=None)
 
     def play(self, slot, household=10, game_no=0):
         """Load a game: its slot (0 = new, never saved), the household played, which game it is."""
@@ -833,7 +864,7 @@ class PlayTests(unittest.TestCase):
 
     def restart(self):
         from simulka import game
-        game._last_save.update(id=None, household=None)
+        game._last_save.update(id=None, household=None, sims=None)
 
     def tearDown(self):
         g.RELATIONS.clear()
@@ -919,6 +950,96 @@ class PlayTests(unittest.TestCase):
         body = self.notes()
         self.assertIn("- left behind in slot 31", body)
         self.assertNotIn("another game", body)
+
+    def folder(self, name):
+        return os.path.join(core.data_dir(), "memory", name)
+
+    def moved_house(self, save):
+        """Save 31 is loaded, the notes aren't opened, the Sim moves (new household, temporary slot 0)."""
+        self.play(31)
+        g.load_zone()
+        if save:
+            g.save_game(0)
+        g.SAVE_SLOT[0], g.HOUSEHOLD[0] = 0, 99
+        g.load_zone()
+
+    def test_moving_house_keeps_the_notes(self):
+        """SIM-042: also when another mod keeps us from hearing about saves."""
+        for hooked in (True, False):
+            with self.subTest(hooked=hooked):
+                self.fresh_memory()
+                ai.add_note("31", "2", "before the move")
+                self.moved_house(hooked)
+                self.assertIn("- before the move", self.notes())
+                self.note("after the move")
+                for _ in range(3):                             # saved again and again in the new house
+                    g.save_game(31)
+                    g.save_game(0)
+                    self.assertIn("- before the move\n- after the move", self.notes())
+                g.save_game(31)
+                self.restart()
+                self.play(31, household=99)
+                self.assertIn("- before the move\n- after the move", self.notes())
+                self.assertFalse([n for n in os.listdir(self.folder("")) if "household" in n or "replaced" in n])
+
+    def test_switching_households_in_a_new_game_keeps_the_notes(self):
+        self.fresh_memory()
+        self.play(0)
+        self.note("no slot yet")
+        self.play(0, household=99)
+        self.assertIn("- no slot yet", self.notes())
+        g.save_game(33)
+        self.assertIn("- no slot yet", self.notes())
+
+    def test_save_never_replaces_its_own_notes_with_leftovers(self):
+        """What build 20 did on every save after a move: old household memory over the save's own."""
+        self.fresh_memory()
+        ai.add_note("31", "2", "the real note")
+        ai.add_note("household_99", "2", "leftover")
+        os.makedirs(self.folder("save_household_99_moved_to_31"))
+        self.assertTrue(ai.follow_save("household_99", ["31"], ["1", "2"]))
+        self.assertEqual(ai.get_notes("31")["sims"]["2"], ["leftover", "the real note"])
+        self.assertFalse(ai.follow_save("household_98", ["31"], ["1", "2"]))      # nothing to bring: nothing lost
+        self.assertEqual(len(ai.get_notes("31")["sims"]["2"]), 2)
+
+    def test_memory_lost_by_build_20_comes_back_once(self):
+        self.fresh_memory()
+        ai.add_note("31", "2", "newest")
+        ai.add_note("31_replaced", "2", "pushed aside")
+        ai.add_note("household_98_moved_to_31", "2", "from the first move")
+        ai.add_note("household_97", "2", "stuck")
+        ai.add_note("household_96", "1002", "another game")
+        ai.add_note("household_95_moved_to_44", "2", "went to another save")
+        ai.put_pair("31_replaced", "1", "2", {"summary": "They met.", "log": [{"who": "A", "text": "old", "t": 1}]})
+        ai.put_pair("31", "1", "2", {"summary": "", "log": [{"who": "A", "text": "new", "t": 5}]})
+        self.play(31)
+        body = self.notes()
+        for text in ("newest", "pushed aside", "from the first move", "stuck"):
+            self.assertIn("- " + text, body)
+        self.assertNotIn("another", body)
+        pair = ai.get_pair("31", "1", "2")
+        self.assertEqual((pair["summary"], [x["text"] for x in pair["log"]]), ("They met.", ["old", "new"]))
+        self.assertTrue(os.path.isdir(self.folder("save_household_96")))
+        ai.clear_notes("31", "2")                              # deleted by the player: stays deleted
+        self.restart()
+        self.assertNotIn("pushed aside", self.notes())
+
+    def test_save_hook_goes_around_another_mods_wrapper(self):
+        """28 December: another mod's plain function around save_game_gen; ours wasn't installed."""
+        from services.persistence_service import PersistenceService
+        ours = PersistenceService.save_game_gen
+        try:
+            real = ours.__wrapped__
+            PersistenceService.save_game_gen = lambda self, *a, **k: real(self, *a, **k)
+            del game._save_hooked[:]
+            self.assertTrue(game.install_save_hook())
+            self.fresh_memory()
+            self.play(31)
+            self.note("follows")
+            self.assertEqual(g.save_game(32), 0)
+            self.assertEqual(ai.get_notes("32")["sims"]["2"], ["follows"])
+        finally:
+            PersistenceService.save_game_gen = ours
 
     def test_save_hook_is_installed_once(self):
         from services.persistence_service import PersistenceService

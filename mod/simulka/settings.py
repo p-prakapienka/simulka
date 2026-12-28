@@ -13,6 +13,7 @@ DEFAULTS = {
     "use_free_server": "no",
     "language": "English",
     "thoughts": "sometimes",
+    "bubble_seconds": "7",
     "use_ollama": "yes",
     "gemini_model": "gemini-3.1-flash-lite",
     "groq_model": "openai/gpt-oss-20b",
@@ -60,6 +61,9 @@ language = {language}
 # Sims' thoughts in the top-right corner, by themselves:
 # off, sometimes (about every 15 minutes of play), often (about every 6 minutes)
 thoughts = {thoughts}
+
+# How many seconds the bubbles above Sims' heads stay (3 to 60):
+bubble_seconds = {bubble_seconds}
 
 # Offline backup on your own PC with Ollama (optional, see the guide).
 # yes = use it if Ollama is installed, no = never use it
