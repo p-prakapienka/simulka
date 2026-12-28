@@ -307,6 +307,36 @@ def connection_lines(sim_info):
     return out
 
 
+NO_PHONE_AGES = ("BABY", "INFANT", "TODDLER")
+
+
+def contacts(sim_info):
+    """SIM-020: who this Sim can text: everyone they know who can use a phone. Family first, then
+    partners, then the people they feel most strongly about."""
+    import services
+    service = _try(lambda: services.relationship_service())
+    if service is None:
+        return []
+    try:
+        from relationships.global_relationship_tuning import RelationshipGlobalTuning
+        track = RelationshipGlobalTuning.REL_INSPECTOR_TRACK
+    except Exception:
+        track = None
+    home = _try(lambda: services.active_household_id())
+    found = {}
+    for other in _try(lambda: list(service.get_target_sim_infos(sim_info.sim_id)), []):
+        oid = _try(lambda: other.sim_id)
+        if oid in (None, sim_info.sim_id) or oid in found or not is_human(other) or _age(other) in NO_PHONE_AGES:
+            continue
+        if _try(lambda: other.is_dead, False) and _try(lambda: other.household_id) != home:
+            continue   # ghosts in the player's own household can still text
+        bits = _shown_bits(service, sim_info.sim_id, oid)
+        rank = 0 if any(_is_family_bit(b) for b in bits) else 1 if any(_is_romantic_bit(b) for b in bits) else 2
+        score = _try(lambda: int(service.get_relationship_score(sim_info.sim_id, oid, track)), 0) if track else 0
+        found[oid] = (rank, -abs(score), full_name(other), oid, other)
+    return [f[4] for f in sorted(found.values(), key=lambda f: f[:4])]
+
+
 def setting():
     import services
     ctx = {}
@@ -533,9 +563,11 @@ def _show(dialog, sim_info=None, **kwargs):
     dialog.show_dialog(**kwargs)
 
 
-def notify(title, text, sim_info=None, speech=False):
+def notify(title, text, sim_info=None, speech=False, owner=None, button=None):
     """A message on the notification wall (top right). speech=True shows it as the Sim
-    speaking, with their portrait - the way the game shows Sims' text messages."""
+    speaking, with their portrait - the way the game shows Sims' text messages.
+    owner: the Sim the message is for, if not sim_info. button: (label, callback) under the text;
+    such a message comes unfolded, because the game hides buttons on folded ones."""
     try:
         from ui.ui_dialog_notification import UiDialogNotification
         extra = {}
@@ -545,15 +577,44 @@ def notify(title, text, sim_info=None, speech=False):
                 extra["information_level"] = UiDialogNotification.UiDialogNotificationLevel.SIM
             except AttributeError:
                 extra = {}
+        if button:
+            try:
+                extra["expand_behavior"] = UiDialogNotification.UiDialogNotificationExpandBehavior.FORCE_EXPAND
+            except AttributeError:
+                pass
         try:
             dialog = UiDialogNotification.TunableFactory().default(
-                sim_info or active_sim_info(), text=_factory(text), title=_factory(title), **extra)
+                owner or sim_info or active_sim_info(), text=_factory(text), title=_factory(title), **extra)
         except TypeError:
             dialog = UiDialogNotification.TunableFactory().default(
-                sim_info or active_sim_info(), text=_factory(text), title=_factory(title))
+                owner or sim_info or active_sim_info(), text=_factory(text), title=_factory(title))
+        if button:
+            _add_button(dialog, *button)
         _show(dialog, sim_info)
     except Exception as e:
         core.log_error("notify failed: %r" % (e,))
+
+
+BUTTON_ID = 2000   # well away from the game's own button ids
+
+
+def _add_button(dialog, label, callback):
+    try:
+        from ui.ui_dialog import UiDialogResponse
+        dialog.set_responses([UiDialogResponse(
+            sort_order=0, dialog_response_id=BUTTON_ID, text=_factory(label),
+            ui_request=UiDialogResponse.UiDialogUiRequest.NO_REQUEST)])
+
+        def listener(d):
+            if d.response == BUTTON_ID:
+                try:
+                    callback()
+                except Exception as e:
+                    core.log_error("message button failed: %r" % (e,))
+
+        dialog.add_listener(listener)
+    except Exception as e:
+        core.log_error("message button not added: %r" % (e,))   # the message still shows
 
 
 # --------------------------------------------------------------------------
@@ -826,7 +887,7 @@ def show_choices(title, text, options, cancel="Cancel", sim_info=None, on_cancel
         callbacks = {}
         responses = []
         for i, (label, callback) in enumerate(list(options) + [(cancel, on_cancel)]):
-            rid = 2000 + i  # well away from the game's own button ids
+            rid = BUTTON_ID + i  # well away from the game's own button ids
             callbacks[rid] = callback
             responses.append(UiDialogResponse(
                 sort_order=i, dialog_response_id=rid, text=_factory(label),
@@ -847,6 +908,30 @@ def show_choices(title, text, options, cancel="Cancel", sim_info=None, on_cancel
         core.log_error("choice dialog failed: %r" % (e,))
         from simulka.texts import t
         notify(title, t("err_menu"))
+
+
+def pick_sim(actor_info, title, text, sims, on_pick, cancel="Cancel"):
+    """The game's own window with Sims' portraits. on_pick(sim_info) runs for the one chosen."""
+    try:
+        from ui.ui_dialog_picker import UiSimPicker, SimPickerRow
+        dialog = UiSimPicker.TunableFactory().default(actor_info, text=_factory(text), title=_factory(title))
+        for si in sims:
+            dialog.add_row(SimPickerRow(si.sim_id, tag=si))
+
+        def listener(d):
+            try:
+                picked = d.get_result_tags() if d.accepted else ()
+                if picked:
+                    on_pick(picked[0])
+            except Exception as e:
+                core.log_error("contact handler failed: %r" % (e,))
+
+        dialog.add_listener(listener)
+        dialog.show_dialog()
+    except Exception as e:
+        core.log_error("contact window failed, using buttons: %r" % (e,))
+        show_choices(title, text, [(full_name(si), (lambda s=si: on_pick(s))) for si in sims[:MAX_CONNECTIONS]],
+                     cancel=cancel, sim_info=actor_info)
 
 
 _text_dialog_class = []
@@ -896,13 +981,13 @@ def _text_input_dialog_class():
 
 
 def ask_text(title, text, on_submit, ok="OK", cancel="Cancel", initial="", sim_info=None, max_length=400,
-             height=-1):
+             height=-1, owner=None):
     """Shows a text box. on_submit(text) runs if the player typed something and clicked OK.
     height: extra pixels on top of one line (the game's own text box setting); -1 = one line."""
     try:
         cls = _text_input_dialog_class()
         dialog = cls.TunableFactory().default(
-            sim_info or active_sim_info(), text=_factory(text), title=_factory(title),
+            owner or sim_info or active_sim_info(), text=_factory(text), title=_factory(title),
             text_ok=_factory(ok), text_cancel=_factory(cancel))
         dialog.simulka_initial = initial
         dialog.simulka_max_length = max_length

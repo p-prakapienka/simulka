@@ -60,19 +60,19 @@ TALK_BOX_HEIGHT = 120   # pixels added to one line: a box for a few lines of tex
 NOTE_BOX_HEIGHT = 60
 
 
-def gesture_line(target_info, resp):
+def gesture_line(target_info, resp, nearby=True):
     action = resp.get("action", "none")
-    if not action or action == "none":
+    if not nearby or not action or action == "none":
         return ""
     return t("wants", name=target_info.first_name, action=t("action_" + action))
 
 
-def post_to_wall(actor_info, target_info, resp):
+def post_to_wall(actor_info, target_info, resp, nearby=True):
     """Both lines also go to the notification wall (top right), each with the speaker's portrait."""
     if resp.get("actor_line"):
         game.notify(game.full_name(actor_info), resp["actor_line"], sim_info=actor_info, speech=True)
     text = resp.get("reply", "...")
-    gesture = gesture_line(target_info, resp)
+    gesture = gesture_line(target_info, resp, nearby)
     if gesture:
         text += "\n" + gesture
     game.notify(game.full_name(target_info), text, sim_info=target_info, speech=True)
@@ -94,8 +94,43 @@ def show_reply(actor_info, target_info, resp, nearby=True):
         game.show_ok(t("error_title"), t("no_answer", target=target_info.first_name,
                                          error=resp.get("error", "?")), ok=t("ok"))
         return
-    post_to_wall(actor_info, target_info, resp)
+    post_to_wall(actor_info, target_info, resp, nearby)
     show_bubbles(actor_info, target_info, resp, nearby)
+
+
+# ----------------------------------------------------------------- the phone (SIM-020)
+
+def start_phone(actor_info):
+    """Phone > Simulka AI: Text a Sim: pick a contact, then write."""
+    if not has_ai():
+        return need_key(actor_info)
+    contacts = game.contacts(actor_info)
+    if not contacts:
+        game.notify(t("name"), t("no_contacts", name=actor_info.first_name), sim_info=actor_info)
+        return
+    game.pick_sim(actor_info, t("contacts_title"), t("contacts_text", name=actor_info.first_name), contacts,
+                  lambda target_info: start_text(actor_info, target_info), cancel=t("cancel"))
+
+
+def start_text(actor_info, target_info):
+    n = _names(actor_info, target_info)
+    game.ask_text(t("text_title", **n), t("text_prompt", **n),
+                  lambda text: send(actor_info, target_info, "talk", text, nearby=False,
+                                    on_done=lambda resp: show_text(actor_info, target_info, resp)),
+                  ok=t("text_send"), cancel=t("cancel"), sim_info=target_info, owner=actor_info,
+                  height=TALK_BOX_HEIGHT)
+
+
+def show_text(actor_info, target_info, resp):
+    """Both messages in the top-right corner. The answer has a button to write back."""
+    if not resp.get("ok"):
+        return show_reply(actor_info, target_info, resp, nearby=False)   # says what went wrong
+    if resp.get("actor_line"):
+        game.notify(t("text_from", name=game.full_name(actor_info)), resp["actor_line"],
+                    sim_info=actor_info, speech=True)
+    game.notify(t("text_from", name=game.full_name(target_info)), resp.get("reply", "..."),
+                sim_info=target_info, speech=True, owner=actor_info,
+                button=(t("text_reply"), lambda: start_text(actor_info, target_info)))
 
 
 # ----------------------------------------------------------------- thoughts (SIM-019)

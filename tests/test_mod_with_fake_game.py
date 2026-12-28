@@ -594,6 +594,102 @@ class PlayTests(unittest.TestCase):
         settings.set_value("language", "Russian")
         self.assertIn("Симулька AI: Сказать...", g.menu_labels(g.ALEX, g.MIA))
 
+    # ------------------------------------------------------------ SIM-020: the phone
+    TEXT = "Simulka AI: Text a Sim..."
+
+    def know(self, *pairs):
+        saved = dict(g.RELATIONS)
+        self.addCleanup(lambda: (g.RELATIONS.clear(), g.RELATIONS.update(saved)))
+        g.RELATIONS.clear()
+        for other, bits, score in pairs:
+            g.relate(g.ALEX, other, bits, score)
+
+    def test_phone_option_sits_with_the_games_chats(self):
+        apps = g.phone(g.ALEX)
+        self.assertEqual(list(apps["phone_Social"]), ["phone_Chat", "phone_InviteOver", self.TEXT])
+        self.assertEqual(len(apps["phone_Travel"]), 3)          # the game's own options are all there
+        self.assertEqual(len(apps["phone_Social_Folder"]), 3)
+        self.assertNotIn(self.TEXT, g.menu_labels(g.ALEX, g.ALEX) + g.menu_labels(g.ALEX, g.MIA))
+        interactions.install_phone()                            # every loading screen does this
+        self.assertEqual(len(g.phone(g.ALEX)["phone_Social"]), 3)
+        self.assertNotIn(interactions._phone_class[0].guid64, [c.guid64 for c in interactions._classes])
+
+    def test_phone_keeps_working_when_no_app_fits(self):
+        with mock.patch.object(g.Sim, "_phone_affordances", [g.phone_option("phone_Loose", None)]):
+            self.assertEqual(g.phone(g.ALEX), {})
+        with mock.patch.object(interactions, "phone_category", side_effect=RuntimeError("boom")):
+            self.assertEqual(len(g.phone(g.ALEX)["phone_Social"]), 2)
+
+    def test_phone_text_conversation(self):
+        self.know((g.LIN, [g.ACQUAINTANCE], 5))      # not on this lot
+        g.tap(g.ALEX, "phone_Social", self.TEXT)
+        g.SHOWN[-1].pick(g.LIN)
+        box = g.SHOWN[-1]
+        self.assertEqual((box.title_text(), box.body_text()),
+                         ("Text message: Alex to Lin", "What does Alex write to Lin?"))
+        box.type_and_ok("Are you home?")
+        self.wait_for_dialog(4)
+        sent, answer = g.SHOWN[2], g.SHOWN[3]
+        self.assertEqual(self.notification(sent), ("Alex Rivera (text message)", "Are you home?"))
+        # the answer has no gesture: they aren't together
+        self.assertEqual(self.notification(answer), ("Lin Chen (text message)", "Reply from gemini"))
+        self.assertEqual(answer.button_labels(), ["Reply..."])
+        self.assertEqual(int(answer.expand_behavior), 1)          # or the game hides the button
+        self.assertIs(answer.owner, g.ALEX)
+        self.assertIs(answer.icon[1], g.LIN.get_sim_instance())
+        self.assertEqual(g.BALLOONS, [])
+        self.assertIn("texting each other by phone", fake_ai.CALLS[-1][1]["messages"][1]["content"])
+        answer.press("Reply...")
+        g.SHOWN[-1].type_and_ok("Coming over!")
+        self.wait_for_dialog(7)
+        self.assertIn("Are you home?", fake_ai.CALLS[-1][1]["messages"][1]["content"])   # remembered
+        self.assertEqual(g.SHOWN[-1].button_labels(), ["Reply..."])
+
+    def test_closing_a_text_message_or_the_contacts_does_nothing(self):
+        self.know((g.LIN, [g.ACQUAINTANCE], 5))
+        g.tap(g.ALEX, "phone_Social", self.TEXT)
+        g.SHOWN[-1].cancel()
+        self.assertEqual(len(g.SHOWN), 1)
+        flows.show_text(g.ALEX, g.LIN, {"ok": True, "reply": "Hey"})
+        g.SHOWN[-1].respond(-1)
+        self.assertEqual(len(g.SHOWN), 2)
+
+    def test_phone_contacts(self):
+        baby = g.FakeSimInfo(6, "Tom", "Chen", [])
+        baby.age.name = "INFANT"
+        ghost = g.FakeSimInfo(7, "Olive", "Specter", [], household_id=50)
+        ghost.is_dead = True
+        with mock.patch.object(g, "EVERYONE", g.EVERYONE + [baby, ghost]):
+            self.know((g.MIA, [g.ACQUAINTANCE], 5), (g.BELLA, [g.SPOUSE], 80), (g.LIN, [g.MOTHER], 10),
+                      (g.DOG, [g.GOOD_FRIENDS], 90), (baby, [g.DAUGHTER], 50), (ghost, [g.ENEMY], -90))
+            g.tap(g.ALEX, "phone_Social", self.TEXT)
+            self.assertEqual(g.SHOWN[-1].names(), ["Lin", "Bella", "Mia"])
+            ghost.household_id = g.HOUSEHOLD[0]        # a ghost who lives with the player
+            self.assertIn("Olive", [s.first_name for s in game.contacts(g.ALEX)])
+
+    def test_phone_without_contacts_or_key(self):
+        self.know()
+        g.tap(g.ALEX, "phone_Social", self.TEXT)
+        self.assertIn("doesn't know anyone to text yet", g.SHOWN[-1].body_text())
+        with mock.patch.object(flows, "has_ai", return_value=False):
+            g.tap(g.ALEX, "phone_Social", self.TEXT)
+        self.assertEqual(g.SHOWN[-1].title_text(), "Simulka AI needs a free AI")
+
+    def test_phone_contacts_as_buttons_if_the_window_fails(self):
+        self.know((g.LIN, [g.ACQUAINTANCE], 5))
+        with mock.patch.object(g.UiSimPicker, "add_row", side_effect=RuntimeError("new patch")):
+            g.tap(g.ALEX, "phone_Social", self.TEXT)
+        g.SHOWN[-1].press("Lin Chen")
+        self.assertEqual(g.SHOWN[-1].title_text(), "Text message: Alex to Lin")
+
+    def test_phone_answer_failure_and_russian(self):
+        flows.show_text(g.ALEX, g.MIA, {"ok": False, "error": "busy"})
+        self.assertEqual(g.SHOWN[-1].body_text(), "Mia couldn't answer: busy")
+        settings.set_value("language", "Russian")
+        self.assertIn("Симулька AI: Написать СМС...", g.phone(g.ALEX)["phone_Social"])
+        flows.show_text(g.ALEX, g.MIA, {"ok": True, "reply": "Привет"})
+        self.assertEqual(g.SHOWN[-1].button_labels(), ["Ответить..."])
+
     # ------------------------------------------------------------ talking
     def test_talk_reply_loop(self):
         g.click(g.ALEX, g.MIA, "Simulka AI: Talk...")

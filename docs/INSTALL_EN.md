@@ -85,6 +85,12 @@ No card needed. Keep the key private, like a password.
 
 **Click your own Sim** → **Simulka AI: Memory & Notes…** to add or delete notes about your Sim, **Simulka AI: Notes** to read them in the top-right window, or **Simulka AI: Settings…** to change keys, change the language Sims speak, set how often thoughts come up by themselves and how long bubbles stay, or check the connection.
 
+**Text a Sim by phone**
+
+1. Open your Sim's **phone** and choose the app with the game's own chat options (usually the social one).
+2. Pick **Simulka AI: Text a Sim…**, then choose who to write to. The list shows everyone your Sim knows, even if they aren't on this lot.
+3. Type the message and click **Send**. Your message and the answer appear at the top right, with portraits. Click **Reply…** under the answer to write back.
+
 **Good to know**
 
 * Sims remember earlier conversations, separately for each pair of Sims and each save.

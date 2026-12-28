@@ -772,7 +772,8 @@ def build_messages(req, pair, notes, language="English", recent_lines=14, though
     if where:
         lines.append("SETTING: " + "; ".join(where))
     if not ctx.get("nearby", True):
-        lines.append("They are not in the same place: this is a phone text message, keep it short.")
+        lines.append("They are texting each other by phone, not talking face to face. Write the reply as a "
+                     "short text message, with nothing that needs being together. Use action \"none\".")
     if notes.get("world"):
         lines.append("STORY NOTES for this save: " + " | ".join(notes["world"]))
     sim_notes = []

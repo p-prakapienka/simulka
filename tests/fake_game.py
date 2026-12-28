@@ -231,8 +231,41 @@ class UiDialogNotification(UiDialog):
         SPEECH = 1
         SPECIAL_MOMENT = 2
 
+    class UiDialogNotificationExpandBehavior(enum.IntEnum):
+        USER_SETTING = 0
+        FORCE_EXPAND = 1
+
+    expand_behavior = UiDialogNotificationExpandBehavior.USER_SETTING
     visual_type = UiDialogNotificationVisualType.INFORMATION
     information_level = UiDialogNotificationLevel.SIM
+
+
+class SimPickerRow:
+    def __init__(self, sim_id=None, tag=None):
+        self.sim_id, self.tag, self.option_id = sim_id, tag, None
+
+
+class UiSimPicker(UiDialogOkCancel):   # like ui/ui_dialog_picker.py
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.picker_rows, self.picked_results = [], []
+
+    def add_row(self, row):
+        assert isinstance(row, SimPickerRow)
+        row.option_id = len(self.picker_rows)
+        self.picker_rows.append(row)
+
+    def get_result_tags(self):
+        return [r.tag for r in self.picker_rows if r.option_id in self.picked_results]
+
+    # helpers for tests
+    def names(self):
+        return [r.tag.first_name for r in self.picker_rows]
+
+    def pick(self, sim_info):
+        self.picked_results = [r.option_id for r in self.picker_rows if r.tag is sim_info]
+        assert self.picked_results
+        return self.ok()
 
 
 _mod("ui")
@@ -240,6 +273,7 @@ _mod("ui.ui_dialog", UiDialog=UiDialog, UiDialogOk=UiDialogOk, UiDialogOkCancel=
      UiDialogResponse=UiDialogResponse, UiDialogOption=UiDialogOption, ButtonType=ButtonType)
 _mod("ui.ui_dialog_generic", UiDialogTextInputOkCancel=UiDialogTextInputOkCancel)
 _mod("ui.ui_dialog_notification", UiDialogNotification=UiDialogNotification)
+_mod("ui.ui_dialog_picker", UiSimPicker=UiSimPicker, SimPickerRow=SimPickerRow)
 _mod("distributor")
 _mod("distributor.shared_messages", IconInfoData=lambda obj_instance=None: ("icon", obj_instance))
 
@@ -364,6 +398,31 @@ class SuperInteraction:
     def __init__(self, sim, target):
         self.sim, self.target = sim, target
 
+    @classmethod
+    def potential_interactions(cls, target, context, **kwargs):
+        yield AffordanceObjectPair(cls, target)
+
+    @classmethod
+    def get_pie_menu_category(cls, **kwargs):
+        return cls.category
+
+
+AffordanceObjectPair = collections.namedtuple("AffordanceObjectPair", ("affordance", "target"))
+
+
+def phone_app(name, guid, parent=None):
+    return type(name, (), {"guid64": guid, "_parent": parent})
+
+
+def phone_option(name, category):
+    return type(name, (SuperInteraction,), {"category": category, "get_name": classmethod(lambda cls: cls.__name__),
+                                            "phone_notification_tests": None})
+
+
+APP_TRAVEL, APP_SOCIAL = phone_app("phone_Travel", 101), phone_app("phone_Social", 102)
+FOLDER = phone_app("phone_Social_Folder", 103, parent=APP_SOCIAL)
+PHONE_APPS = {a.guid64: a for a in (APP_TRAVEL, APP_SOCIAL, FOLDER)}   # what the interface knows
+
 
 _mod("event_testing")
 _mod("event_testing.results", TestResult=TestResult)
@@ -408,6 +467,17 @@ class Sim(GameObject):  # like sims/sim.py
     def is_hidden(self):
         return False
 
+    _phone_affordances = [phone_option("phone_Travel", APP_TRAVEL), phone_option("phone_TravelWith", APP_TRAVEL),
+                          phone_option("phone_TravelHome", APP_TRAVEL), phone_option("phone_Loose", None),
+                          phone_option("phone_TextJoke", FOLDER), phone_option("phone_TextFlirt", FOLDER),
+                          phone_option("phone_TextMean", FOLDER), phone_option("phone_Chat", APP_SOCIAL),
+                          phone_option("phone_InviteOver", APP_SOCIAL)]
+
+    def potential_phone_interactions(self, context, **kwargs):
+        for affordance in self._phone_affordances:
+            for aop in affordance.potential_interactions(self, context, **kwargs):
+                yield aop
+
     @flexmethod
     def super_affordances(cls, inst, context=None):
         inst_or_cls = inst if inst is not None else cls
@@ -423,6 +493,8 @@ class Zone:
 _mod("objects")
 _mod("objects.game_object", GameObject=GameObject)
 _mod("zone", Zone=Zone)
+_mod("sims")
+_mod("sims.sim", Sim=Sim)
 
 
 # ---------------------------------------------------------------- Sims
@@ -582,6 +654,29 @@ def click(actor_info, target_info, label):
             inst = aff(actor_info.sim, target_info.sim)
             return inst._run_interaction_gen(timeline=None)
     raise AssertionError("no menu option %r in %r" % (label, menu_labels(actor_info, target_info)))
+
+
+def phone(actor_info):
+    """The player opens the phone: {app: {option: aop}}. Like the game's interface: options without an
+    app aren't shown, and one with an app it doesn't know is an error (the phone doesn't open)."""
+    context = InteractionContext(actor_info.sim, InteractionSource.PIE_MENU)
+    apps = {}
+    for aop in actor_info.sim.potential_phone_interactions(context):
+        test = getattr(aop.affordance, "_test", None)
+        if test is not None and not test(aop.target, context):
+            continue
+        assert aop.affordance.phone_notification_tests is None
+        category = aop.affordance.get_pie_menu_category()
+        if category is None:
+            continue
+        assert category.guid64 in PHONE_APPS, "the phone doesn't open"
+        apps.setdefault(category.__name__, {})[aop.affordance.get_name()] = aop
+    return apps
+
+
+def tap(actor_info, app, option):
+    aop = phone(actor_info)[app][option]
+    return aop.affordance(actor_info.sim, aop.target)._run_interaction_gen(timeline=None)
 
 
 def run_timers():

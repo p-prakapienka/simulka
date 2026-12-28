@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Simulka: the options in the menu you get when you click a Sim.
+# Simulka: the options in the menu you get when you click a Sim, and the one in the phone.
 #
 # Built without game tuning files: the interaction classes are made in Python
 # after a lot has loaded, and added to the Sims' menus by wrapping the game's
@@ -15,6 +15,9 @@ from simulka import core, flows, game, texts
 
 _classes = []
 _wrapper = []
+_phone_class = []
+_phone_wrapper = []
+_phone_noted = []
 
 
 def _build_classes():
@@ -125,6 +128,22 @@ def _build_classes():
         def simulka_open(self, actor_info, target_info):
             flows.start_settings(actor_info)
 
+    class SimulkaText(SimulkaInteraction):
+        guid64 = 0x53696D756C6B6107
+        MENU_KEY = "menu_text"
+        ON_SELF = True   # SIM-020: only in the phone, which the Sim you control uses
+        phone_category = None
+        phone_notification_tests = None
+        phone_notification_control_override = False
+
+        @classmethod
+        def get_pie_menu_category(cls, *args, **kwargs):
+            return cls.phone_category
+
+        def simulka_open(self, actor_info, target_info):
+            flows.start_phone(actor_info)
+
+    _phone_class.append(SimulkaText)
     _classes.extend([SimulkaTalk, SimulkaQuick, SimulkaThoughts, SimulkaMemory, SimulkaNotes, SimulkaSettings])
     return _classes
 
@@ -168,6 +187,70 @@ def install():
     return True
 
 
+# ----------------------------------------------------------------- the phone (SIM-020)
+
+PHONE_WORDS = ("chat", "text", "call", "talk", "social", "invite")
+
+
+def phone_category(affordances):
+    """The phone app our option goes into: the one with most of the game's own chat, text and call
+    options. It must be one the phone already uses: the phone doesn't show options without an app,
+    and an app it doesn't know stops the whole phone from opening."""
+    scores = {}
+    for i, aff in enumerate(affordances):
+        try:
+            category = aff.get_pie_menu_category()
+            if category is None or getattr(category, "guid64", None) is None:
+                continue
+            name = aff.__name__.lower()
+        except Exception:
+            continue
+        s = scores.setdefault(category.guid64, [0, 0, 0, -i, category])
+        s[0] = 1 if getattr(category, "_parent", None) is None else 0   # an app, not a folder in one
+        s[1] += any(w in name for w in PHONE_WORDS)
+        s[2] += 1
+    if not scores:
+        return None
+    return max(scores.values(), key=lambda s: s[:4])[4]
+
+
+def _phone_options(sim, context):
+    """Our option for the phone of this Sim; nothing if anything is unexpected."""
+    try:
+        cls = _phone_class[0]
+        category = phone_category(list(sim._phone_affordances))
+        if category is None:
+            if not _phone_noted:
+                _phone_noted.append(True)
+                core.log_error("phone: no app found to put the text message option in")
+            return []
+        cls.phone_category = category
+        return list(cls.potential_interactions(sim, context))
+    except Exception as e:
+        core.log_error("phone option failed: %r" % (e,))
+        return []
+
+
+def install_phone():
+    """Add "Text a Sim" to the phone. Safe to call more than once."""
+    _build_classes()
+    from sims.sim import Sim
+    original = Sim.potential_phone_interactions
+    if _phone_wrapper and original is _phone_wrapper[0]:
+        return True
+
+    def potential_phone_interactions(self, context, *args, **kwargs):
+        for aop in original(self, context, *args, **kwargs):
+            yield aop
+        for aop in _phone_options(self, context):
+            yield aop
+
+    Sim.potential_phone_interactions = potential_phone_interactions
+    del _phone_wrapper[:]
+    _phone_wrapper.append(potential_phone_interactions)
+    return True
+
+
 def _install_zone_hook():
     try:
         from zone import Zone
@@ -179,6 +262,10 @@ def _install_zone_hook():
                 install()
             except Exception as e:
                 core.log_error("menu install failed: %r" % (e,))
+            try:
+                install_phone()
+            except Exception as e:
+                core.log_error("phone install failed: %r" % (e,))
             try:
                 game.install_save_hook()
             except Exception as e:

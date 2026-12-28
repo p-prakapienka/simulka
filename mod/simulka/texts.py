@@ -10,6 +10,7 @@ EN = {
     "menu_notes": "Simulka AI: Notes",
     "menu_thoughts": "Simulka AI: Thoughts",
     "menu_settings": "Simulka AI: Settings...",
+    "menu_text": "Simulka AI: Text a Sim...",
 
     "talk_title": "{actor} to {target}",
     "talk_prompt": "What does {actor} say to {target}?",
@@ -18,6 +19,15 @@ EN = {
     "close": "Close",
     "ok": "OK",
     "thinking": "{target} is thinking...",
+
+    "contacts_title": "Text Message",
+    "contacts_text": "Who does {name} want to text?",
+    "no_contacts": "{name} doesn't know anyone to text yet. Meet some Sims first.",
+    "text_title": "Text message: {actor} to {target}",
+    "text_prompt": "What does {actor} write to {target}?",
+    "text_send": "Send",
+    "text_from": "{name} (text message)",
+    "text_reply": "Reply...",
 
     "quick_title": "Quick Chat",
     "quick_text": "What should {actor} do? The AI writes both lines.",
@@ -162,6 +172,7 @@ RU = {
     "menu_notes": "Симулька AI: Заметки",
     "menu_thoughts": "Симулька AI: Мысли",
     "menu_settings": "Симулька AI: Настройки...",
+    "menu_text": "Симулька AI: Написать СМС...",
 
     "talk_title": "{actor} — {target}",
     "talk_prompt": "Что скажет {actor}? Собеседник: {target}",
@@ -170,6 +181,15 @@ RU = {
     "close": "Закрыть",
     "ok": "ОК",
     "thinking": "{target} думает...",
+
+    "contacts_title": "СМС",
+    "contacts_text": "Кому написать? Отправитель: {name}",
+    "no_contacts": "{name}: в контактах пока никого нет. Сначала познакомьтесь с другими симами.",
+    "text_title": "СМС: {actor} — {target}",
+    "text_prompt": "Что напишет {actor}? Получатель: {target}",
+    "text_send": "Отправить",
+    "text_from": "{name} (СМС)",
+    "text_reply": "Ответить...",
 
     "quick_title": "Быстрый разговор",
     "quick_text": "Что сделает {actor}? ИИ напишет обе реплики.",
