@@ -23,7 +23,7 @@ Nothing to install besides the mod. Player instructions: `docs/INSTALL_EN.md`,
 | `mod/simulka/ai.py` | Provider chain + fallback, prompts, reply parsing, memory, summaries |
 | `mod/simulka/worker.py` | Runs AI calls on a background thread, hands results back to the game thread |
 | `mod/simulka/settings.py` | `Simulka_Settings.txt` (plain text, key = value) |
-| `mod/simulka/core.py` | Paths and the error log. Player data (`Simulka_Settings.txt`, memory, `errors.log`) lives in `The Sims 4/SimulkaData`, outside Mods, so replacing the mod folder can't erase it; 0.12 and older kept it in `Mods/Simulka` and it is moved on the first start |
+| `mod/simulka/core.py` | Paths, the error log, and reading and writing files that another program may hold. Player data (`Simulka_Settings.txt`, memory, `errors.log`) lives in `The Sims 4/SimulkaData`, outside Mods, so replacing the mod folder can't erase it; 0.12 and older kept it in `Mods/Simulka` and it is moved on the first start. Memory files that can't be understood are copied to `SimulkaData/damaged` |
 | `mod/simulka/web.py` | Small HTTP/1.1 client for all AI requests (game `ssl` if present, else `tls.py`) |
 | `mod/simulka/tls.py` | Pure-Python TLS 1.3 client: the game's Python has no `ssl` module. TLS 1.2 (ECDHE + AEAD only) for hosts in `web.TLS12_HOSTS`: Sber's login server |
 | `mod/simulka/x509.py` | Certificate checks: host name, dates, chain to a bundled root, CA flags |

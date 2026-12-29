@@ -196,8 +196,17 @@ def auto_thought():
     show_thought(random.choice(sims), quiet=True)
 
 
+def save_setting(key, value):
+    """True if it was saved; otherwise the player is told that it wasn't."""
+    if settings.set_value(key, value):
+        return True
+    game.show_ok(t("name"), t("setting_not_saved"), ok=t("ok"))
+    return False
+
+
 def set_thoughts(value):
-    settings.set_value("thoughts", value)
+    if not save_setting("thoughts", value):
+        return
     game.notify(t("name"), t("thoughts_saved", value=t("thoughts_" + value)))
 
 
@@ -211,7 +220,8 @@ def ask_thoughts():
 # ----------------------------------------------------------------- how long bubbles stay (SIM-035)
 
 def set_bubble_seconds(value):
-    settings.set_value("bubble_seconds", str(value))
+    if not save_setting("bubble_seconds", str(value)):
+        return
     game.notify(t("name"), t("bubble_time_saved", n=value))
 
 
@@ -226,7 +236,7 @@ def ask_bubble_seconds():
 MAX_NOTES_SHOWN = 6
 
 
-def _notes_text(notes, n):
+def _notes_text(notes, n, incomplete=False):
     def listing(items):
         shown = items[-MAX_NOTES_SHOWN:]
         more = len(items) - len(shown)
@@ -234,10 +244,12 @@ def _notes_text(notes, n):
     parts = []
     if notes["sim"]:
         parts.append(t("notes_about", **n) + "\n" + listing(notes["sim"]))
-    else:
+    elif not incomplete:
         parts.append(t("no_notes", **n))
     if notes["world"]:
         parts.append(t("world_notes") + "\n" + listing(notes["world"]))
+    if incomplete:
+        parts.append(t("memory_unreadable"))
     return "\n\n".join(parts)
 
 
@@ -273,19 +285,31 @@ def _about(sim_info):
     return parts
 
 
+def _read_notes(save_id):
+    """The notes, and whether some may be missing: the file can't be read right now, or not all
+    of this save's memory is there yet."""
+    try:
+        return ai.get_notes(save_id), ai.is_incomplete(save_id)
+    except OSError as e:
+        core.log_error("notes can't be read right now: %r" % (e,))
+        return {}, True
+
+
 def show_notes(actor_info, target_info):
     """SIM-018: show a Sim's notes in the blue window at the top right (the notification wall),
     with the Sim's portrait, so the player can read them without opening a menu."""
     n = _names(actor_info, target_info)
-    all_notes = ai.get_notes(game.save_id())
+    all_notes, incomplete = _read_notes(game.save_id())
     sim_notes = all_notes.get("sims", {}).get(str(target_info.sim_id), [])
     world = all_notes.get("world", [])
     head = _about(target_info)
     if sim_notes:
         for i, (title, text) in enumerate(_note_messages(t("notes_title", **n), sim_notes)):
             game.notify(title, game.lines(*((head if i == 0 else []) + [text])), sim_info=target_info)
-    else:
-        game.notify(t("notes_title", **n), game.lines(*(head + [t("no_notes_hint", **n)])), sim_info=target_info)
+        head = []
+    if incomplete or not sim_notes:
+        hint = t("memory_unreadable") if incomplete else t("no_notes_hint", **n)
+        game.notify(t("notes_title", **n), game.lines(*(head + [hint])), sim_info=target_info)
     for title, text in _note_messages(t("world_notes_title"), world):
         game.notify(title, text)
 
@@ -296,34 +320,51 @@ def start_memory(actor_info, target_info):
     sid = game.save_id()
     a, b = str(actor_info.sim_id), str(target_info.sim_id)
     on_self = a == b
-    all_notes = ai.get_notes(sid)
+    all_notes, incomplete = _read_notes(sid)
     notes = {"sim": all_notes.get("sims", {}).get(b, []), "world": all_notes.get("world", [])}
 
     def reopen():
         start_memory(actor_info, target_info)
 
     def saved(sim_key, text):
-        ai.add_note(sid, sim_key, text)
+        try:
+            ai.add_note(sid, sim_key, text)
+        except Exception as e:
+            core.log_error("note not saved: %r" % (e,))
+            game.notify(t("name"), t("note_not_saved", note=text))
+            (note_world if sim_key == "world" else note_sim)(text)   # the text box again, already filled in
+            return
         game.notify(t("name"), t("note_saved"))
         reopen()
 
-    def note_sim():
+    def note_sim(initial=""):
         game.ask_text(t("note_title"), t("note_prompt_sim", **n), lambda text: saved(b, text),
-                      ok=t("save"), cancel=t("cancel"), sim_info=target_info, height=NOTE_BOX_HEIGHT)
+                      ok=t("save"), cancel=t("cancel"), initial=initial, sim_info=target_info,
+                      height=NOTE_BOX_HEIGHT)
 
-    def note_world():
+    def note_world(initial=""):
         game.ask_text(t("note_title"), t("note_prompt_world"), lambda text: saved("world", text),
-                      ok=t("save"), cancel=t("cancel"), height=NOTE_BOX_HEIGHT)
+                      ok=t("save"), cancel=t("cancel"), initial=initial, height=NOTE_BOX_HEIGHT)
 
     def delete(sim_key, question):
         def really():
-            ai.clear_notes(sid, sim_key)
+            try:
+                ai.clear_notes(sid, sim_key)
+            except Exception as e:
+                core.log_error("notes not deleted: %r" % (e,))
+                game.notify(t("name"), t("notes_not_deleted"))
+                return
             game.notify(t("name"), t("notes_deleted"))
             reopen()
         game.show_ok_cancel(t("name"), question, t("delete_yes"), t("cancel"), on_ok=really)
 
     def undo():
-        game.notify(t("name"), t("undone") if ai.undo_pair(sid, a, b) else t("nothing_undo"))
+        try:
+            message = "undone" if ai.undo_pair(sid, a, b) else "nothing_undo"
+        except OSError as e:
+            core.log_error("undo failed: %r" % (e,))
+            message = "memory_unreadable"
+        game.notify(t("name"), t(message))
 
     def forget():
         game.show_ok_cancel(t("name"), t("forget_confirm", **n), t("forget_yes"), t("cancel"),
@@ -338,7 +379,7 @@ def start_memory(actor_info, target_info):
     if notes["world"]:
         options.append((t("delete_world"), lambda: delete("world", t("delete_world_confirm"))))
     intro = t("memory_text_self", **n) if on_self else t("memory_text", **n)
-    text = game.lines(*([intro, ""] + _about(target_info) + [_notes_text(notes, n)]))
+    text = game.lines(*([intro, ""] + _about(target_info) + [_notes_text(notes, n, incomplete)]))
     game.show_choices(t("memory_title"), text, options,
                       cancel=t("close"), sim_info=target_info)
 
@@ -375,7 +416,8 @@ def need_key(actor_info=None):
 
 def toggle_free_server():
     on = not settings.is_yes(settings.load().get("use_free_server", "no"))
-    settings.set_value("use_free_server", "yes" if on else "no")
+    if not save_setting("use_free_server", "yes" if on else "no"):
+        return
     ai.CHAIN.cooldown_until.clear()
     game.notify(t("name"), t("free_on") if on else t("free_off"))
     if on:
@@ -404,7 +446,8 @@ def ask_key(which):
             game.show_ok(t("key_title", name=name),
                          t("key_bad_gigachat" if which == "gigachat" else "key_bad", url=url), ok=t("ok"))
             return
-        settings.set_value(which + "_key", key)
+        if not save_setting(which + "_key", key):
+            return
         ai.CHAIN.cooldown_until.clear()
         game.notify(t("name"), t("key_saved", name=name))
         check_connection()
@@ -418,7 +461,8 @@ LANGUAGES = [("English", "English"), ("Russian", "Русский (Russian)")]
 
 
 def set_language(value):
-    settings.set_value("language", value)
+    if not save_setting("language", value):
+        return
     game.notify(t("name"), t("lang_saved", language=value))
 
 

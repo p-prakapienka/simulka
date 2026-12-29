@@ -148,6 +148,57 @@ def log_error(text):
 
 
 # --------------------------------------------------------------------------
+# Files that another program (antivirus, OneDrive) may hold for a moment
+# --------------------------------------------------------------------------
+
+WAITS = (0.02, 0.04, 0.06)   # seconds before trying the same file again
+WAIT_LIMIT = 0.25            # for all files together, so many held files can't freeze the game
+_waited = [0.0, 0.0]         # seconds waited lately, and when that was
+
+
+def patiently(action, wait=True):
+    """action(), tried again for a very short time when the file is held. Then the error is raised."""
+    for pause in WAITS + (None,):
+        try:
+            return action()
+        except FileNotFoundError:
+            raise
+        except OSError:
+            now = time.monotonic()
+            if now - _waited[1] > 1:
+                _waited[0] = 0.0
+            if not wait or pause is None or _waited[0] + pause > WAIT_LIMIT:
+                raise
+            _waited[:] = [_waited[0] + pause, now]
+            time.sleep(pause)
+
+
+def read_bytes(path, wait=True):
+    def read():
+        with open(path, "rb") as fh:
+            return fh.read()
+    return patiently(read, wait)
+
+
+def write_text(path, text, wait=True):
+    """Through a temporary file: the old file stays whole until the new one is complete."""
+    tmp = path + ".tmp"
+
+    def write():
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    try:
+        patiently(write, wait)
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+# --------------------------------------------------------------------------
 # "No bubbles" check: who replaces the game's movie for things above Sims' heads?
 # --------------------------------------------------------------------------
 

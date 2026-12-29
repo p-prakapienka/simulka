@@ -22,6 +22,7 @@ os.environ["SIMULKA_MOD_DIR"] = MOD_DIR
 
 import fake_game as g  # noqa: E402  (installs the fake game modules)
 import fake_ai  # noqa: E402
+from held_files import Held  # noqa: E402
 
 for _name in [m for m in sys.modules if m == "simulka" or m.startswith("simulka.")]:
     del sys.modules[_name]  # load fresh, with the fake game modules in place
@@ -885,6 +886,247 @@ class PlayTests(unittest.TestCase):
         g.SHOWN[-1].ok()  # confirm
         self.assertEqual(g.SHOWN[-1].body_text(), "Memory cleared.")
         self.assertEqual(ai.get_pair("7", "1", "2")["log"], [])
+
+    def test_note_that_cant_be_saved_or_deleted(self):
+        """SIM-045: the player is told, nothing is lost, and the text needn't be typed again."""
+        ai.add_note("7", "2", "the old note")
+        for language, words in (("English", ("Simulka AI: Memory & Notes...", "Add a note about Mia...", "not saved",
+                                             "Delete notes about Mia", "not deleted", "Note saved.")),
+                                ("Russian", ("Симулька AI: Память и заметки...", "Заметка про сима: Mia...",
+                                             "не сохранена", "Удалить заметки про сима: Mia", "не удалены",
+                                             "Заметка сохранена."))):
+            menu, add, not_saved, delete, not_deleted, saved = words
+            settings.set_value("language", language)
+            for kind in ("read", "replace"):
+                with self.subTest(language=language, kind=kind):
+                    text = "loves {jazz} %s %s" % (language, kind)
+                    g.click(g.ALEX, g.MIA, menu)
+                    g.SHOWN[-1].press(add)
+                    del g.SHOWN[:-1]
+                    with Held("notes.json", kinds=(kind,)):
+                        g.SHOWN[-1].type_and_ok(text)
+                    self.assertIn(not_saved, g.SHOWN[-2].body_text())
+                    self.assertIn(text, g.SHOWN[-2].body_text())
+                    self.assertNotIn(saved, [d.body_text() for d in g.SHOWN])
+                    filled_in = g.SHOWN[-1].last_msg.text_input[0].initial_value   # what the game is sent
+                    self.assertIsInstance(filled_in, g.RawText)
+                    self.assertEqual(filled_in, text)
+                    self.assertNotIn(text, ai.get_notes("7")["sims"]["2"])
+                    g.SHOWN[-1].type_and_ok(text)
+                    self.assertEqual(g.SHOWN[-2].body_text(), saved)
+                    self.assertEqual(ai.get_notes("7")["sims"]["2"][0], "the old note")
+                    self.assertEqual(ai.get_notes("7")["sims"]["2"][-1], text)
+                    g.SHOWN[-1].press(delete)
+                    with Held("notes.json", kinds=(kind,)):
+                        g.SHOWN[-1].ok()
+                    self.assertIn(not_deleted, g.SHOWN[-1].body_text())
+                    self.assertEqual(ai.get_notes("7")["sims"]["2"][0], "the old note")
+
+    def test_notes_that_cant_be_read_are_not_called_missing(self):
+        ai.add_note("7", "2", "the old note")
+        with Held("notes.json"):
+            for option in ("Simulka AI: Notes", "Simulka AI: Memory & Notes..."):
+                g.click(g.ALEX, g.MIA, option)
+                self.assertIn("Nothing is lost", g.SHOWN[-1].body_text())
+                self.assertNotIn("No notes", g.SHOWN[-1].body_text())
+
+    def test_slot_that_still_waits_for_its_notes_says_so(self):
+        self.fresh_memory()
+        self.play(1)
+        self.note("the first note")
+        with Held(os.path.join("save_1", "notes.json")):
+            g.save_game(5)
+            for own in ([], ["written meanwhile"]):
+                for text in own:
+                    ai.add_note(game.save_id(), "2", text)
+                for option in ("Simulka AI: Notes", "Simulka AI: Memory & Notes..."):
+                    del g.SHOWN[:]
+                    g.click(g.ALEX, g.MIA, option)
+                    shown = "\n".join(d.body_text() for d in g.SHOWN)
+                    self.assertIn("Nothing is lost", shown)
+                    self.assertNotIn("No notes", shown)
+                    for text in own:
+                        self.assertIn("- " + text, shown)
+        text = self.notes()
+        self.assertIn("- the first note\n- written meanwhile", text)
+        self.assertNotIn("Nothing is lost", text)
+
+    def test_saving_loading_and_travel_while_files_are_held(self):
+        self.fresh_memory()
+        self.play(31)
+        self.note("remember me")
+        with Held(".json"):
+            self.assertEqual(g.save_game(32), 0)
+            g.load_zone()
+            g.save_game(0)
+            g.load_zone()
+        g.SAVE_SLOT[0] = 32
+        self.assertIn("- remember me", self.notes())
+
+    def test_slot_saved_over_while_its_files_are_held(self):
+        """The game that was saved over must not show up in the one that took its slot."""
+        self.fresh_memory()
+        self.play(5)
+        self.note("the old game")
+        ai.add_note("5", "world", "the old game's story")
+        self.restart()
+        self.play(3, household=20, game_no=1)
+        self.note("the new game")
+        with Held("save_5" + os.sep):
+            self.assertEqual(g.save_game(5), 0)
+        text = self.notes()
+        self.assertIn("- the new game", text)
+        self.assertNotIn("the old game's story", text)
+
+    def test_two_branches_of_a_game_stay_apart_while_files_are_held(self):
+        """Save As made two slots of one game; the first is later saved over the second."""
+        self.fresh_memory()
+        self.play(1)
+        self.note("in both")
+        g.save_game(5)
+        self.note("only in the second")
+        self.restart()
+        self.play(1)
+        with Held("save_5" + os.sep):
+            g.save_game(5)
+        text = self.notes()
+        self.assertIn("- in both", text)
+        self.assertNotIn("only in the second", text)
+
+    def test_late_copy_never_comes_from_another_game(self):
+        """Save As couldn't copy the memory; then another game is saved over the first slot."""
+        self.fresh_memory()
+        self.play(1)
+        self.note("the first game")
+        with Held("save_1" + os.sep):
+            g.save_game(5)
+        self.restart()
+        self.play(9, household=30, game_no=2)
+        g.load_zone()
+        ai.add_note("9", "world", "the other game's story")
+        g.save_game(1)
+        self.restart()
+        self.play(5)
+        g.load_zone()
+        text = self.notes()
+        self.assertNotIn("the other game's story", text)
+        self.assertIn("- the first game", text)
+
+    def test_saving_back_before_the_late_copy_loses_nothing(self):
+        """Save As couldn't copy the notes, a thought came up, and the game is saved to its first slot again."""
+        self.fresh_memory()
+        self.play(1)
+        self.note("the first note")
+        with Held(os.path.join("save_1", "notes.json")):
+            g.save_game(5)
+            ai.add_thought(game.save_id(), "2", "a thought")
+        g.save_game(1)
+        self.assertIn("- the first note", self.notes())
+
+    def save_over_another_game(self):
+        """The usual "save over another game", then a restart: the notes shown in that slot."""
+        self.play(5, game_no=1)
+        self.note("from the old game")
+        self.play(6, household=20, game_no=2)
+        self.note("from the new game")
+        g.save_game(5, auto_save_slot=90)
+        shown = [self.notes()]
+        self.restart()
+        self.play(90, household=20, game_no=2)
+        shown.append(self.notes())
+        return shown
+
+    def test_a_players_own_copies_in_the_memory_folder_change_nothing(self):
+        """A folder renamed to save_9.old, or a zip of one, as a backup."""
+        for name in ("save_9.old", "save_9.bak", "save_9.zip", "save_5.old", "save_5.1"):
+            with self.subTest(name=name):
+                self.fresh_memory()
+                os.makedirs(self.folder(""))
+                if name.endswith(".zip"):
+                    with open(self.folder(name), "wb") as fh:
+                        fh.write(b"PK")
+                else:
+                    ai._write_json(os.path.join(self.folder(name), "notes.json"), {"world": ["a backup"], "sims": {}})
+                for text in self.save_over_another_game():
+                    self.assertIn("- from the new game", text)
+                    self.assertNotIn("from the old game", text)
+                    self.assertNotIn("a backup", text)
+                self.assertTrue(os.path.exists(self.folder(name)))
+
+    def test_new_folder_that_cant_get_its_name(self):
+        """Another program looks into the folder just made, so Windows refuses to rename it. The slot
+        must still get this game's notes: not none, and not those of another branch."""
+        real_rename = os.rename
+
+        def rename(src, dst, **kwargs):
+            if str(src).endswith(".tmp"):
+                raise PermissionError(13, "The process cannot access the file", src)
+            return real_rename(src, dst, **kwargs)
+
+        def add(text):
+            ai.add_note(game.save_id(), "world", text)
+        for auto in (None, 90):
+            with self.subTest(auto=auto):
+                self.fresh_memory()
+                self.play(auto or 5, household=20, game_no=1)
+                add("another game")
+                self.restart()
+                self.play(1)
+                add("everyone is a vampire")
+                with mock.patch("os.rename", rename):
+                    self.assertEqual(g.save_game(1 if auto else 5, auto_save_slot=auto), 0)
+                self.restart()
+                self.play(auto or 5)
+                self.assertEqual(ai.get_notes(game.save_id())["world"], ["everyone is a vampire"])
+        self.fresh_memory()
+        self.play(1)
+        self.note("in all three")
+        g.save_game(2)
+        g.save_game(3)
+        self.note("only in the third")
+        self.restart()
+        self.play(1)
+        with mock.patch("os.rename", rename):
+            g.save_game(2)
+        text = self.notes()
+        self.assertIn("- in all three", text)
+        self.assertNotIn("only in the third", text)
+
+    def test_late_copy_file_with_something_else_in_it(self):
+        """In one save's folder: the other saves must work as always."""
+        for raw in (b"", b"\0" * 20, b"{oops", b"[]", b"null", b"5", b'["save_1"]', b'{"save_1": 5}',
+                    b'{"save_7": null}', b'{"save_8": null}'):
+            with self.subTest(raw=raw):
+                self.fresh_memory()
+                ai.add_note("7", "9001", "a third game")
+                ai.add_note("8", "9001", "a third game")
+                with open(os.path.join(self.folder("save_8"), ai.OWES), "wb") as fh:
+                    fh.write(b'{"save_7": null}')
+                with open(os.path.join(self.folder("save_7"), ai.OWES), "wb") as fh:
+                    fh.write(raw)
+                for text in self.save_over_another_game():
+                    self.assertIn("- from the new game", text)
+                    self.assertNotIn("from the old game", text)
+                self.assertEqual(ai.get_notes("7")["sims"]["9001"], ["a third game"])
+
+    def test_setting_that_cant_be_saved(self):
+        """SIM-046: every place that changes a setting says when it wasn't saved."""
+        for language, words in (("English", "The setting was not saved"), ("Russian", "Настройка не сохранена")):
+            settings.set_value("language", language)
+            with open(settings.path(), "rb") as fh:
+                before = fh.read()
+
+            def enter_key():
+                flows.ask_key("gemini")
+                g.SHOWN[-1].type_and_ok("AIzaANOTHER_KEY_123456")
+            for change in (enter_key, lambda: flows.set_language("Polish"), lambda: flows.set_thoughts("off"),
+                           lambda: flows.set_bubble_seconds(15), flows.toggle_free_server):
+                for kind in ("read", "replace"):
+                    with Held("Simulka_Settings.txt", kinds=(kind,)):
+                        change()
+                    self.assertIn(words, g.SHOWN[-1].body_text())
+                    with open(settings.path(), "rb") as fh:
+                        self.assertEqual(fh.read(), before)
 
     def test_notes_survive_the_first_save_of_a_new_game(self):
         """SIM-017: notes written in a new game vanished once the game was saved."""

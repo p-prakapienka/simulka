@@ -1,6 +1,7 @@
 # Simulka settings: a plain text file players edit in Notepad / TextEdit.
 # Python 3.7 compatible (The Sims 4's Python).
 import os
+import threading
 
 from simulka import core
 
@@ -108,22 +109,35 @@ def parse(text):
     return values
 
 
-def load():
-    """Read the settings file, creating it with defaults if it's missing."""
-    data = dict(DEFAULTS)
-    p = path()
-    if not os.path.exists(p):
-        save(data)
-        return data
-    try:
-        with open(p, "r", encoding="utf-8-sig") as fh:
-            data.update(parse(fh.read()))
-    except Exception as e:
-        core.log_error("could not read settings: %r" % (e,))
-    return data
+def _decode(raw):
+    """The file's text, however Notepad saved it. The game's Python may lack some codecs; keys are
+    plain ASCII, so they are read in any case."""
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):        # Notepad's "Unicode"
+        try:
+            return raw.decode("utf-16", "replace")
+        except LookupError:
+            raw = raw[2:]
+    raw = raw.replace(b"\x00", b"")
+    # "mbcs" is this PC's own "ANSI" (Windows only)
+    for codec, errors in (("utf-8", "strict"), ("mbcs", "strict"), ("cp1251", "replace")):
+        try:
+            return raw.decode(codec, errors)
+        except (LookupError, ValueError):
+            pass
+    # Russian "ANSI" by hand
+    return "".join(chr(b) if b < 0x80 else chr(b + 0x350) if b >= 0xc0 else "?" for b in raw)
 
 
-def save(data):
+_lock = threading.RLock()
+_last_read = {}     # path -> the values read last, used while the file can't be opened
+_trouble = set()    # paths with a problem that is already in the log
+
+
+def _read(p, wait=True):
+    return dict(DEFAULTS, **parse(_decode(core.read_bytes(p, wait))))
+
+
+def _write(data, wait=True):
     values = dict(DEFAULTS)
     values.update(data)
     text = TEMPLATE.format(**values)
@@ -132,18 +146,57 @@ def save(data):
              and (k not in DEFAULTS or values[k] != DEFAULTS[k])]
     if extra:
         text += "\n# Other settings\n" + "".join("%s = %s\n" % (k, values[k]) for k in extra)
-    try:
-        with open(path(), "w", encoding="utf-8") as fh:
-            fh.write(text)
-    except Exception as e:
-        core.log_error("could not write settings: %r" % (e,))
+    core.write_text(path(), text, wait)
+    _last_read[path()] = values
+
+
+def load():
+    """Read the settings file, creating it with defaults if it's missing. Called for every text,
+    so while there's a problem with the file it neither waits nor logs again."""
+    with _lock:
+        p = path()
+        wait = p not in _trouble
+        try:
+            try:
+                data = _read(p, wait)
+            except FileNotFoundError:
+                data = dict(DEFAULTS)
+                _last_read.pop(p, None)
+                _write(data, wait)
+            _last_read[p] = dict(data)
+            _trouble.discard(p)
+            return data
+        except Exception as e:
+            if wait:
+                # not %r of the error: that can hold the whole text, keys included
+                core.log_error("could not read or create the settings: %s: %s" % (type(e).__name__, e))
+            _trouble.add(p)
+            return dict(_last_read.get(p) or DEFAULTS)
+
+
+def save(data):
+    """False if the file couldn't be written; it is unchanged then."""
+    with _lock:
+        try:
+            _write(data)
+            return True
+        except Exception as e:
+            core.log_error("could not write settings: %s: %s" % (type(e).__name__, e))
+            return False
 
 
 def set_value(key, value):
-    data = load()
-    data[key] = value
-    save(data)
-    return data
+    """False if it couldn't be saved. A file that can't be read is never written over."""
+    with _lock:
+        try:
+            data = _read(path())
+        except FileNotFoundError:
+            data = dict(DEFAULTS)
+        except Exception as e:
+            core.log_error("setting %s not saved, could not read the settings: %s: %s" % (key, type(e).__name__, e))
+            return False
+        data[key] = value
+        return save(data)
 
 
 def is_yes(value):
