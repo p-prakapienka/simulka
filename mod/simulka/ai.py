@@ -65,8 +65,9 @@ def capabilities():
 
 
 class ProviderError(Exception):
-    def __init__(self, message, status=None, retry_after=None, body="", refused=False):
+    def __init__(self, message, status=None, retry_after=None, body="", refused=False, empty=False):
         Exception.__init__(self, message)
+        self.empty = empty         # it answered, but without any words: worth asking again
         self.refused = refused     # the service won't talk about this topic; it works otherwise
         self.status = status
         self.retry_after = retry_after
@@ -222,13 +223,16 @@ def _call_provider(prov, messages, json_mode=True, max_tokens=None, temperature=
         plain = {k: body[k] for k in ("model", "messages", "temperature", "max_tokens")}
         result = _http_json(url, plain, headers, timeout)
     try:
-        text = result["choices"][0]["message"].get("content") or ""
+        choice = (result["choices"] or [{}])[0]
+        reason = str(choice.get("finish_reason"))
+        text = (choice.get("message") or {}).get("content") or ""
     except (KeyError, IndexError, TypeError, AttributeError):
         raise ProviderError("unexpected answer: %s" % str(result)[:300])
-    if "blacklist" in str(result["choices"][0].get("finish_reason")):
+    if "blacklist" in reason:
         raise ProviderError("won't talk about this topic", refused=True)   # GigaChat's own filter
     if not text.strip():
-        raise ProviderError("empty answer")
+        # "content_filter" is a safety filter, which often lets the same words through next time
+        raise ProviderError("empty answer (%s)" % reason, empty=True, refused=reason == "content_filter")
     return text
 
 
@@ -293,21 +297,35 @@ def alternative_models(prov, limit=2):
     return out[:limit]
 
 
-def call_with_retries(prov, messages, json_mode=True, max_tokens=None, temperature=None):
-    """call_provider, but rides out short overloads: retries, then (Gemini) other models."""
+def call_with_retries(prov, messages, json_mode=True, max_tokens=None, temperature=None, usable=None):
+    """call_provider, but rides out short overloads and empty answers: retries, then (Gemini)
+    other models. usable(text) says whether the answer has the words we asked for."""
     name = prov["name"]
+
+    def ask(p, tokens):
+        text = call_provider(p, messages, json_mode, tokens, temperature)
+        if usable is not None and not usable(text):
+            raise ProviderError("no words in the answer: %s" % text.strip()[:120], empty=True)
+        return text
+
     alt = _alt_model.get(name)
     first = prov
     if alt and alt[1] > time.time():
         first = dict(prov, model=alt[0])
     last = None
+    tokens = max_tokens
     for delay in [0.0] + list(RETRY_DELAYS):
-        if delay:
+        if delay and not (last is not None and last.empty):
             time.sleep(delay)
         try:
-            return call_provider(first, messages, json_mode, max_tokens, temperature)
+            return ask(first, tokens)
         except ProviderError as e:
             last = e
+            if e.empty:
+                core.log_error("%s: %s, asking again" % (name, e))
+                # thinking models can use up the whole length before the first word
+                tokens = 2 * (max_tokens or prov.get("max_tokens", 800))
+                continue
             if e.status == 429 and prov.get("one_at_a_time"):
                 continue  # another request is still running: wait and try the same model again
             if e.status in (402, 404, 429) and prov.get("fallback_models"):
@@ -324,13 +342,15 @@ def call_with_retries(prov, messages, json_mode=True, max_tokens=None, temperatu
         if model == first["model"]:
             continue
         try:
-            text = call_provider(dict(prov, model=model), messages, json_mode, max_tokens, temperature)
-            _alt_model[name] = (model, time.time() + ALT_MODEL_KEEP)
-            core.log_error("%s: %s was busy, used %s instead" % (name, first["model"], model))
+            text = ask(dict(prov, model=model), tokens)
+            if not last.empty:
+                _alt_model[name] = (model, time.time() + ALT_MODEL_KEEP)
+            core.log_error("%s: %s %s, used %s instead" % (
+                name, first["model"], "gave empty answers" if last.empty else "was busy", model))
             return text
         except ProviderError as e:
             core.log_error("%s: backup model %s failed: %s" % (name, model, e))
-            if e.refused:
+            if e.refused and not e.empty:
                 raise
             if not is_busy(e) and e.status not in (400, 404):
                 last = e
@@ -341,6 +361,8 @@ def call_with_retries(prov, messages, json_mode=True, max_tokens=None, temperatu
 def friendly_error(name, e):
     if e.refused:
         return texts.t("err_refused", name=name)
+    if e.empty:
+        return texts.t("err_empty", name=name)
     if e.status in (401, 403) and name == FREE_NAME:
         return texts.t("err_blocked", name=name)
     if e.status in (400, 401, 403) and name != "Ollama":
@@ -383,8 +405,8 @@ class ProviderChain(object):
             _write_json(self._usage_path(), usage)
 
     def _cool(self, name, err):
-        if err.refused:
-            return
+        if err.refused or err.empty:
+            return                 # the service itself works
         if err.status == 402:      # GigaChat: this year's free allowance is used up
             secs = 1800
         elif err.status == 429:
@@ -409,7 +431,7 @@ class ProviderChain(object):
                  "last_error": self.last_error.get(p["name"], ""),
                  "used_today": counts.get(p["name"], 0)} for p in provs]
 
-    def complete(self, provs, messages, json_mode=True, max_tokens=None, temperature=None):
+    def complete(self, provs, messages, json_mode=True, max_tokens=None, temperature=None, usable=None):
         """Returns (text, provider_name). Raises ProviderError if every provider fails."""
         if not provs:
             raise ProviderError(texts.t("err_no_key"))
@@ -421,7 +443,7 @@ class ProviderChain(object):
             name = prov["name"]
             try:
                 text = call_with_retries(prov, messages, json_mode=json_mode,
-                                         max_tokens=max_tokens, temperature=temperature)
+                                         max_tokens=max_tokens, temperature=temperature, usable=usable)
                 self.last_error[name] = ""
                 self._count(name)
                 return text, name
@@ -882,8 +904,21 @@ def build_messages(req, pair, notes, language="English", recent_lines=14, though
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n".join(lines)}]
 
 
+def _plain_words(cleaned, data):
+    """For an answer that isn't the JSON object we asked for: its text, or "" when it's only
+    broken or cut-off JSON, which must never be shown to the player."""
+    if isinstance(data, list) or cleaned.startswith("{"):
+        return ""
+    return cleaned
+
+
+def _has_words(text):
+    return bool(text.strip(" .\u2026\"'\n\t"))
+
+
 def parse_reply(text):
-    """Pull the JSON object out of the model's answer; fall back to plain text."""
+    """Pull the JSON object out of the model's answer; fall back to plain text.
+    "reply" is "" when the answer has none."""
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
     data = None
     try:
@@ -896,12 +931,12 @@ def parse_reply(text):
             except ValueError:
                 data = None
     if not isinstance(data, dict):
-        return {"actor_line": "", "reply": cleaned.strip().strip('"'), "mood": "fine", "action": "none"}
+        return {"actor_line": "", "reply": _plain_words(cleaned, data).strip().strip('"'), "mood": "fine", "action": "none"}
     reply = str(data.get("reply") or data.get("response") or data.get("text") or "").strip()
     mood = str(data.get("mood") or "fine").strip().lower()
     action = str(data.get("action") or "none").strip().lower().replace(" ", "_").replace("-", "_")
     return {"actor_line": str(data.get("actor_line") or "").strip(),
-            "reply": reply or cleaned,
+            "reply": reply,
             "mood": mood if mood in MOODS else "fine",
             "action": action if action in ACTIONS else "none"}
 
@@ -967,7 +1002,7 @@ def parse_thought(text):
             except ValueError:
                 data = None
     if not isinstance(data, dict):
-        thought, mood = cleaned, "fine"
+        thought, mood = _plain_words(cleaned, data), "fine"
     else:
         thought = str(data.get("thought") or data.get("reply") or data.get("text") or "")
         mood = str(data.get("mood") or "fine").strip().lower()
@@ -984,12 +1019,10 @@ def think(req):
     messages = build_thought_messages(req, get_notes(save_id), recent_talks(save_id, sim_id),
                                       get_thoughts(save_id, sim_id), language=s.get("language") or "English")
     try:
-        text, used = CHAIN.complete(provs, messages)
+        text, used = CHAIN.complete(provs, messages, usable=lambda x: _has_words(parse_thought(x)["thought"]))
     except ProviderError as e:
         return {"ok": False, "error": str(e)}
     out = parse_thought(text)
-    if not out["thought"]:
-        return {"ok": False, "error": "empty answer"}
     add_thought(save_id, sim_id, out["thought"])
     out.update({"ok": True, "provider": used})
     return out
@@ -1010,7 +1043,7 @@ def chat(req):
     messages = build_messages(req, pair, get_notes(save_id), language=s.get("language") or "English",
                               thoughts=get_thoughts(save_id, b))
     try:
-        text, used = CHAIN.complete(provs, messages)
+        text, used = CHAIN.complete(provs, messages, usable=lambda x: _has_words(parse_reply(x)["reply"]))
     except ProviderError as e:
         return {"ok": False, "error": str(e)}
     out = parse_reply(text)

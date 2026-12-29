@@ -20,6 +20,7 @@ AUTH = []          # (provider path, Authorization header or None)
 GIGA_KEY = "MDEyMzQ1Njc6c2VjcmV0LXNlY3JldA=="      # base64 of "01234567:secret-secret"
 GIGA_LOGINS = []   # (form, RqUID, content type) of every login
 GIGA_PASSES = set()   # passes that work now
+EMPTY = {}         # provider path -> list of ways its next answers are empty (see _empty)
 RUNNING = {"now": 0, "most": 0}
 
 
@@ -73,6 +74,8 @@ class FakeAI(BaseHTTPRequestHandler):
             return self._send(401, {"error": "API key not valid"})
         if mode == "400json" and "response_format" in body:
             return self._send(400, {"error": "response_format not supported"})
+        if EMPTY.get(name):
+            return self._send(200, self._empty(EMPTY[name].pop(0)))
         user = body["messages"][-1]["content"]
         system = body["messages"][0]["content"] if len(body["messages"]) > 1 else ""
         if "inner thoughts" in system and mode not in ("plain",):
@@ -86,6 +89,19 @@ class FakeAI(BaseHTTPRequestHandler):
                 "actor_line": "Why did the chicken cross the road?",
                 "reply": "Reply from %s" % name, "mood": "Playful", "action": "laugh"}) + "\n```"
         self._send(200, {"choices": [{"message": {"role": "assistant", "content": content}}]})
+
+    @staticmethod
+    def _empty(kind):
+        """The ways an AI can answer without saying anything."""
+        if kind == "no choices":
+            return {"choices": []}
+        if kind == "filter":
+            return {"choices": [{"finish_reason": "content_filter", "index": 0}]}
+        content, reason = {"nothing": ("", "stop"), "null": (None, "stop"), "length": (None, "length"),
+                           "blank": ('{"actor_line": "", "reply": "", "thought": " ", "mood": "happy"}', "stop"),
+                           "dots": ('{"reply": "...", "thought": "\u2026"}', "stop"), "{}": ("{}", "stop"),
+                           "cut": ('```json\n{"actor_line": "Hi", "rep', "length")}[kind]
+        return {"choices": [{"finish_reason": reason, "message": {"role": "assistant", "content": content}}]}
 
     def _giga_login(self, raw):
         GIGA_LOGINS.append((raw.decode(), self.headers.get("RqUID"), self.headers.get("Content-Type")))

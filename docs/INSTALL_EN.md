@@ -179,6 +179,7 @@ The mod is now called Simulka AI, but its folder is still called `Simulka`: keep
 | Pasting doesn't work in the key box | Open `SimulkaData/Simulka_Settings.txt` in **Documents** → **Electronic Arts** → **The Sims 4** (it appears after the first game start) with Notepad (Mac: TextEdit), paste the key right after `gemini_key =`, and save. |
 | *"free limit reached"* | Today's free replies are used up. Wait until tomorrow, or add a Groq key. |
 | *"Gemini is overloaded right now"* | Google's servers are busy (HTTP 503); your key is fine. Simulka AI already retried and tried other Gemini models. Wait a minute and try again. A free Groq key (see above) lets Simulka AI switch automatically. |
+| *"sent an empty answer several times"* | Simulka AI already asked again by itself. Try once more or say it differently. A free Groq key (see above) lets another AI answer instead. |
 | *"isn't available from your internet connection"* | The free server can't be reached from your country or provider. Use a free Z.ai key instead (see above). |
 | *"doesn't want to talk about this topic"* | GigaChat has its own list of forbidden topics. Say it differently, or add a Z.ai key: another AI may answer. |
 | *"can't trust …"* or *"secure connection … failed"* | Check that your PC's date and time are correct, then try again. If it keeps happening, send `SimulkaData/errors.log` (in **Documents** → **Electronic Arts** → **The Sims 4**) to the mod author. |

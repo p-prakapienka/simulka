@@ -163,6 +163,7 @@ EN = {
     "tip_groq": ("Tip: add a free backup in Simulka AI: Settings (a Groq or Z.ai key, or the free server). "
                  "Then Simulka AI switches to it by itself when Gemini is busy."),
     "err_blocked": "{name} isn't available from your internet connection",
+    "err_empty": "{name} sent an empty answer several times. Try again or say it differently",
     "err_refused": "{name} doesn't want to talk about this topic. Try saying it differently",
     "err_ollama": "Ollama isn't running on this PC",
     "err_other": "{name}: {detail}",
@@ -332,6 +333,7 @@ RU = {
     "tip_groq": ("Совет: добавьте бесплатный запасной вариант в меню «Симулька AI: Настройки» (ключ Groq или Z.ai, "
                  "или бесплатный сервер). Тогда Симулька AI сама переключится на него, когда Gemini перегружен."),
     "err_blocked": "{name} недоступен через ваше интернет-подключение",
+    "err_empty": "{name} несколько раз прислал пустой ответ. Попробуйте ещё раз или скажите по-другому",
     "err_refused": "{name} не хочет говорить на эту тему. Попробуйте сказать по-другому",
     "err_ollama": "Ollama не запущена на этом компьютере",
     "err_other": "{name}: {detail}",

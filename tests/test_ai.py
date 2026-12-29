@@ -41,6 +41,7 @@ class Base(unittest.TestCase):
         del fake_ai.CALLS[:]
         del fake_ai.AUTH[:]
         del fake_ai.GIGA_LOGINS[:]
+        fake_ai.EMPTY.clear()
         fake_ai.GIGA_PASSES.clear()
         fake_ai.RUNNING.update(now=0, most=0)
         ai._logins.clear()
@@ -236,6 +237,62 @@ class FreeOptionsTests(Base):
         with self.assertRaises(ai.ProviderError) as cm:
             ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
         self.assertIn("OVHcloud isn't available from your internet connection", str(cm.exception))
+
+
+class EmptyAnswerTests(Base):
+    """SIM-043: an AI sometimes answers without saying anything. Ask again."""
+    KINDS = ["nothing", "null", "length", "no choices", "filter", "blank", "dots", "{}", "cut"]
+
+    def asked(self, name="gemini"):
+        return [c[1] for c in fake_ai.CALLS if c[0] == name and "model" in c[1]]
+
+    def log(self):
+        with open(os.path.join(core.data_dir(), "errors.log"), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_every_kind_of_empty_answer_is_asked_again(self):
+        for kind in self.KINDS:
+            for run, key in ((lambda: ai.chat(chat_request()), "reply"),
+                             (lambda: ai.think({"save_id": "s", "sim": {"id": "2", "name": "Mia"}}), "thought")):
+                del fake_ai.CALLS[:]
+                fake_ai.EMPTY["gemini"] = [kind]
+                resp = run()
+                self.assertTrue(resp["ok"], (kind, key, resp))
+                self.assertIn("from gemini", resp[key], (kind, key))
+                self.assertEqual([b["max_tokens"] for b in self.asked()], [800, 1600], (kind, key))
+                self.assertEqual(self.asked("groq"), [])
+        self.assertIn("Gemini: empty answer (length), asking again", self.log())
+        self.assertEqual(ai.CHAIN.cooldown_until, {})
+
+    def test_then_another_gemini_model_without_staying_on_it(self):
+        fake_ai.EMPTY["gemini"] = ["blank"] * 3
+        self.assertEqual(ai.chat(chat_request())["reply"], "Reply from gemini")
+        main, other = fake_ai.MAIN_MODEL, self.asked()[-1]["model"]
+        self.assertEqual([b["model"] for b in self.asked()], [main, main, main, other])
+        self.assertNotEqual(main, other)
+        ai.chat(chat_request())
+        self.assertEqual(self.asked()[-1]["model"], main)
+
+    def test_then_the_next_service(self):
+        fake_ai.EMPTY["gemini"] = ["nothing"] * 9
+        resp = ai.chat(chat_request())
+        self.assertEqual((resp["reply"], resp["provider"]), ("Reply from groq", "Groq"))
+
+    def test_nothing_helps_says_so_and_remembers_nothing(self):
+        self.write_settings(groq="", ollama="no")
+        for kind, words in (("blank", "sent an empty answer several times"), ("filter", "doesn't want to talk")):
+            fake_ai.EMPTY["gemini"] = [kind] * 9
+            resp = ai.chat(chat_request())
+            self.assertFalse(resp["ok"])
+            self.assertIn(words, resp["error"])
+            self.assertEqual(ai.get_pair("slot1", "1", "2")["log"], [])
+
+    def test_code_is_never_shown_as_words(self):
+        for text in ('{"reply": ""}', "{}", '{"reply": "Hel', "[]", '```json\n{"mood": "sad"}\n```'):
+            self.assertEqual(ai.parse_reply(text)["reply"], "", text)
+            self.assertEqual(ai.parse_thought(text)["thought"], "", text)
+        self.assertEqual(ai.parse_reply("[laughs] Hi!")["reply"], "[laughs] Hi!")
+        self.assertEqual(ai.parse_reply('"Sul sul!"')["reply"], "Sul sul!")
 
 
 class GigaChatTests(Base):
