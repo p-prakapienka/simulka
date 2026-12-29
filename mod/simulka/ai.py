@@ -521,7 +521,7 @@ def _safe(part):
 
 # A save's memory folder, exactly as named here. Anything else in the memory folder (a player's own
 # save_5.old or save_5.zip, a folder _start_over is still making) is neither read nor touched.
-FOLDER_NAME = re.compile(r"(save_[A-Za-z0-9_-]+)(?:\.([1-9][0-9]*))?")
+FOLDER_NAME = re.compile(r"(save_[A-Za-z0-9_-]+)(?:\.([2-9]|[1-9][0-9]+))?")
 
 
 def _versions(name):
@@ -690,7 +690,8 @@ def _is_owed(folder):
 
 def _start_over(save_id, sources):
     """From now on this save's memory is only what comes from these folders (see OWES). What it had
-    stays in the older folder, which nothing reads, until _catch_up can put it away."""
+    stays in the older folder, which nothing reads, until _catch_up can put it away. If no newer
+    folder can be made, it's put away at once and the save starts over under its plain name."""
     folder = _save_dir(save_id)
     if not sources and not os.path.isdir(folder):
         return
@@ -711,10 +712,12 @@ def _start_over(save_id, sources):
         else:
             _write_json(os.path.join(folder, OWES), sources)
     except OSError:
-        # Nothing can come late then, but what the slot had must still not pass for this game's.
-        # An empty slot gets the game's memory from its other saves (see adopt_lost_memory).
-        _put_away(_versions(name), base)
-        raise
+        # For example, another program looks into the new folder, so it can't get its name. What the
+        # slot had must still not pass for this game's. If even this list can't be written, the slot is
+        # empty and gets the game's memory from its other saves (see adopt_lost_memory).
+        if not _put_away(_versions(name), base):
+            raise
+        _write_json(os.path.join(base, OWES), sources)
 
 
 def _settle(folder, waiting=()):

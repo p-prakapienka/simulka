@@ -373,6 +373,86 @@ class HeldMemoryTests(Base):
         self.assertEqual(ai.get_notes("5")["sims"], {})
         self.assertEqual(self.notes_of("1"), ["old note 1"])
 
+    def new_folder_held(self):
+        """Another program looks into each new numbered folder, so it can't get its name."""
+        real = os.rename
+
+        def rename(src, dst, **kwargs):
+            if str(src).endswith(".tmp"):
+                raise PermissionError(13, "The process cannot access the file", src)
+            return real(src, dst, **kwargs)
+        return mock.patch("os.rename", rename)
+
+    def test_replaced_slot_when_the_new_folder_cant_get_its_name(self):
+        """The slot still gets this game's notes, now or later, and not those of a third save."""
+        for source_held in (False, True):
+            for sim in ("9001", "2"):                          # another game, another branch of this one
+                with self.subTest(source_held=source_held, sim=sim):
+                    slot = "5%s%d" % (sim, source_held)
+                    ai.add_note(slot, sim, "saved over")
+                    ai.add_note("8", "2", "third save")        # newer than save 1
+                    core._waited[:] = [0.0, 0.0]
+                    with self.new_folder_held(), Held("save_1" + os.sep, times=None if source_held else 0):
+                        ai.follow_save("1", [slot], ["1", "2"])
+                        self.assertEqual(ai.is_incomplete(slot), source_held)
+                        self.assertNotIn("saved over", str(ai.get_notes(slot)))
+                    ai.carry_over_memory(None, slot)
+                    self.assertEqual(ai.get_notes(slot)["sims"], {"2": ["old note 1"]})
+                    self.assertEqual(ai.get_thoughts(slot, "2"), ["old thought"])
+                    self.assertEqual(ai.get_notes(slot + "_replaced")["sims"], {sim: ["saved over"]})
+                    self.assertFalse([n for n in self.names() if "." in n], self.names())
+
+    def test_crash_when_the_new_folder_cant_get_its_name(self):
+        """After any step the slot has its old notes or this game's, or it's empty and can get them."""
+        real = {name: getattr(os, name) for name in ("rename", "replace", "remove", "makedirs")}
+        memory = os.path.join(core.data_dir(), "memory")
+        shutil.rmtree(ai._save_dir("household_9"))             # an empty slot could take that one's too
+        ai.add_note("5", "9001", "another game")
+        shutil.copytree(memory, memory + "_before")
+        for step in range(1, 100):
+            shutil.rmtree(memory)
+            shutil.copytree(memory + "_before", memory)
+            core._waited[:] = [9e9, time.monotonic()]          # no second tries, so the steps are the same
+            left = [step]
+
+            def counted(name):
+                def call(*args, **kwargs):
+                    left[0] -= 1
+                    if left[0] <= 0:
+                        raise KeyboardInterrupt()
+                    if name == "rename" and str(args[0]).endswith(".tmp"):
+                        raise PermissionError(13, "The process cannot access the file", args[0])
+                    return real[name](*args, **kwargs)
+                return mock.patch.object(os, name, call)
+            with counted("rename"), counted("replace"), counted("remove"), counted("makedirs"):
+                try:
+                    ai.follow_save("1", ["5"], ["1", "2"])
+                    crashed = False
+                except KeyboardInterrupt:
+                    crashed = True
+            ai.carry_over_memory(None, "5")
+            ai.adopt_lost_memory("5", ["1", "2"])
+            with self.subTest(step=step):
+                self.assertIn(ai.get_notes("5")["sims"], ({"2": ["old note 1"]},) if not crashed else
+                              ({"2": ["old note 1"]}, {"9001": ["another game"]}))
+            if not crashed:
+                break
+        self.assertFalse(crashed)
+        self.assertGreater(step, 5)
+
+    def test_players_own_copy_named_like_a_first_version(self):
+        """The mod never makes a save_1.1: that's the player's own, neither read nor touched."""
+        ai._write_json(os.path.join(core.data_dir(), "memory", "save_1.1", "notes.json"),
+                       {"world": [], "sims": {"2": ["my backup"]}})
+        before = self.files("save_1.1")
+        self.assertEqual(self.notes_of("1"), ["old note 1"])
+        ai.add_note("1", "2", "more")
+        ai.follow_save("1", ["5"], ["1", "2"])
+        ai.follow_save("5", ["1"], ["1", "2"])
+        for save in ("1", "5"):
+            self.assertEqual(self.notes_of(save), ["old note 1", "more"])
+        self.assertEqual(self.files("save_1.1"), before)
+
     def test_number_already_taken_by_a_file(self):
         ai.add_note("5", "9001", "another game")
         taken = os.path.join(core.data_dir(), "memory", "save_5.2")
