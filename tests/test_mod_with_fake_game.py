@@ -2049,6 +2049,18 @@ class PlayTests(unittest.TestCase):
         self.assertFalse(ai.get_pair("31", "1", "2")["summary"])
         self.assertEqual(ai.get_pair("31", "1", "3"), old)
 
+    def test_code_and_a_held_counter_dont_reach_the_player(self):
+        """SIM-053, SIM-054"""
+        self.addCleanup(fake_ai.EMPTY.clear)
+        fake_ai.EMPTY["gemini"] = ['say:Hi Alex! {"reply": "Hel']
+        with Held("usage.json"):
+            g.click(g.ALEX, g.MIA, "Simulka AI: Quick Chat...")
+            g.SHOWN[-1].press("Flirt")
+            self.wait_for_dialog(3)
+            g.COMMANDS["chat.status"](_connection=1)
+        self.assertEqual(g.SHOWN[2].body_text(), "Reply from gemini\n(Mia wants to laugh)")
+        self.assertIn("used today: 1", "\n".join(g.OUTPUT))
+
     # ------------------------------------------------------------ console backup
     def test_console_backup(self):
         for name in ("chat", "chat.joke", "chat.settings", "chat.status", "chat.test", "chat.menu", "chat.help"):

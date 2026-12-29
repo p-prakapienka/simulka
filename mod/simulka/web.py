@@ -27,7 +27,7 @@ _sber_ctx = [None]
 
 
 class WebError(Exception):
-    pass
+    reached = False            # True: the server was there, but didn't answer properly or in time
 
 
 def bundled_roots_pem(name="cacert.pem"):
@@ -298,6 +298,9 @@ def request(method, url, body=None, headers=None, timeout=60):
             raise WebError("%s took too long to answer (%.0fs)" % (host, time.time() - start))
         except Exception as e:
             raise WebError("the answer from %s was cut off (%s)" % (host, e))
+    except WebError as e:
+        e.reached = True
+        raise
     finally:
         try:
             sock.close()

@@ -36,6 +36,18 @@ DEFAULTS = {
     "memory_lines": "30",
 }
 
+# Model names that a version of the mod wrote into the player's file: they aren't the player's choice,
+# so the default above is used instead (SIM-051). When a default changes, add the old one here; never
+# remove any.
+OLD_MODELS = {
+    "gemini_model": (),
+    "groq_model": (),
+    "ollama_model": (),
+    "zai_model": (),
+    "gigachat_model": (),
+    "free_model": (),
+}
+
 TEMPLATE = """# ================================================================
 #  Simulka AI settings
 # ================================================================
@@ -78,14 +90,15 @@ bubble_seconds = {bubble_seconds}
 # Offline backup on your own PC with Ollama (optional, see the guide).
 # yes = use it if Ollama is installed, no = never use it
 use_ollama = {use_ollama}
-ollama_model = {ollama_model}
 
-# Advanced: AI model names. Leave these alone unless the guide says otherwise.
-gemini_model = {gemini_model}
-groq_model = {groq_model}
-zai_model = {zai_model}
-gigachat_model = {gigachat_model}
-free_model = {free_model}
+# Advanced: AI model names. Simulka picks them itself, also after updates.
+# To choose another one, remove the # before its line and change the name after the = sign.
+{ollama_model}
+{gemini_model}
+{groq_model}
+{zai_model}
+{gigachat_model}
+{free_model}
 """
 
 
@@ -133,14 +146,23 @@ _last_read = {}     # path -> the values read last, used while the file can't be
 _trouble = set()    # paths with a problem that is already in the log
 
 
+def _with_defaults(data):
+    """All settings. A model name only counts if the player chose it (SIM-051)."""
+    values = dict(DEFAULTS, **data)
+    for k, old in OLD_MODELS.items():
+        if not values[k] or values[k] in old:
+            values[k] = DEFAULTS[k]
+    return values
+
+
 def _read(p, wait=True):
-    return dict(DEFAULTS, **parse(_decode(core.read_bytes(p, wait))))
+    return _with_defaults(parse(_decode(core.read_bytes(p, wait))))
 
 
 def _write(data, wait=True):
-    values = dict(DEFAULTS)
-    values.update(data)
-    text = TEMPLATE.format(**values)
+    values = _with_defaults(data)
+    models = {k: "%s%s = %s" % ("# " if values[k] == DEFAULTS[k] else "", k, values[k]) for k in OLD_MODELS}
+    text = TEMPLATE.format(**dict(values, **models))
     # Keep any other settings the player added (advanced ones aren't in the template).
     extra = [k for k in sorted(values) if "{%s}" % k not in TEMPLATE
              and (k not in DEFAULTS or values[k] != DEFAULTS[k])]
