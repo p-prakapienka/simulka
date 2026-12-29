@@ -883,6 +883,12 @@ class ChatTests(Base):
         self.assertIn("Groq key looks wrong", info)
         self.assertIn("Ollama: works", info)
 
+    def test_request_that_doesnt_say_allows_no_romance(self):
+        """SIM-055: a new way to talk that forgets to say it gets the careful prompt."""
+        self.assertIn("Nothing romantic", ai.build_messages(chat_request(), {}, {})[0]["content"])
+        self.assertNotIn("Nothing romantic",
+                         ai.build_messages(dict(chat_request(), romance=True), {}, {})[0]["content"])
+
     def test_parse_reply_variants(self):
         self.assertEqual(ai.parse_reply("Just text")["reply"], "Just text")
         r = ai.parse_reply('Sure! {"reply": "Hey", "mood": "ANGRY", "action": "high five"}')

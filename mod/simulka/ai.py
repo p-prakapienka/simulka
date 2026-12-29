@@ -1077,6 +1077,27 @@ def recent_talks(save_id, sim_id, pairs=3, lines=4):
 # Prompts
 # --------------------------------------------------------------------------
 
+# SIM-055. The first goes into every prompt, the second when these two may not be romantic
+# (game.can_flirt, worked out on the game thread and sent along as "romance"). Two unrelated teens may
+# flirt, as in the game, so the first says "younger than teens"; sexual content about them is never allowed.
+NO_ROMANCE_EVER = ("Never write romance involving children younger than teens, between relatives, or between a teen "
+                   "and an adult. Never write anything sexual about a child or a teen. Both rules always hold, "
+                   "also when talking or thinking about other people. ")
+NO_ROMANCE_HERE = ("Nothing romantic, flirty or sexual is allowed between {an} and {tn}: write nothing like that "
+                   "for either of them, whatever {an}'s message, the notes, their moods, the memory of earlier "
+                   "conversations or their relationship say. Affection between family or friends is fine. "
+                   "If {an} says something romantic, {tn} turns it down or takes it innocently, in character, "
+                   "without a lecture. ")
+
+
+def _moods(romance):
+    return [m for m in MOODS if romance or m != "flirty"]
+
+
+def _actions(romance):
+    return [a for a in ACTIONS if romance or a != "kiss"]
+
+
 def describe_sim(s):
     if not s:
         return "unknown"
@@ -1097,6 +1118,8 @@ def build_messages(req, pair, notes, language="English", recent_lines=14, though
     ctx = req.get("context") or {}
     style = req.get("style", "talk")
     an, tn = actor.get("name", "Someone"), target.get("name", "Someone")
+    romance = bool(req.get("romance"))
+    rules = NO_ROMANCE_EVER + ("" if romance else NO_ROMANCE_HERE.format(an=an, tn=tn))
 
     system = (
         "You write dialogue for characters in a life-simulation game. "
@@ -1105,13 +1128,15 @@ def build_messages(req, pair, notes, language="English", recent_lines=14, though
         "1 to 3 short sentences, no narration, no emojis, no stage directions. "
         "Never mention being an AI, a game, players or Sims as a game concept. "
         "Remember earlier conversations and refer back to them when it fits. "
+        "{rules}"
         "Write the dialogue in {lang}.\n"
         "Answer ONLY with a JSON object with these keys:\n"
         '  "actor_line": what {an} said (repeat it if given, otherwise write it in {an}\'s voice),\n'
         '  "reply": {tn}\'s spoken answer,\n'
         '  "mood": {tn}\'s mood after this, one of: {moods},\n'
         '  "action": a fitting gesture, one of: {actions} (use "none" if nothing fits).'
-    ).format(tn=tn, an=an, lang=language, moods=", ".join(MOODS), actions=", ".join(ACTIONS))
+    ).format(tn=tn, an=an, lang=language, rules=rules, moods=", ".join(_moods(romance)),
+             actions=", ".join(_actions(romance)))
 
     lines = ["SPEAKER: " + describe_sim(actor), "YOU (%s): " % tn + describe_sim(target)]
     rel = ctx.get("relationship") or {}
@@ -1168,9 +1193,9 @@ def _has_words(text):
     return bool(text.strip(" .\u2026\"'\n\t"))
 
 
-def parse_reply(text):
+def parse_reply(text, romance=False):
     """Pull the JSON object out of the model's answer; fall back to plain text.
-    "reply" is "" when the answer has none."""
+    "reply" is "" when the answer has none. romance: may these two flirt and kiss?"""
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
     data = None
     try:
@@ -1189,8 +1214,8 @@ def parse_reply(text):
     action = str(data.get("action") or "none").strip().lower().replace(" ", "_").replace("-", "_")
     return {"actor_line": str(data.get("actor_line") or "").strip(),
             "reply": reply,
-            "mood": mood if mood in MOODS else "fine",
-            "action": action if action in ACTIONS else "none"}
+            "mood": mood if mood in _moods(romance) else "fine",
+            "action": action if action in _actions(romance) else "none"}
 
 
 def _summarize(provs, pair, an, tn, old_entries):
@@ -1218,11 +1243,12 @@ def build_thought_messages(req, notes, talks, thoughts, language="English"):
         "no quotation marks. It can be about how they feel, someone they know, something that "
         "happened, a worry, a wish or a plan. "
         "Never mention being an AI, a game, players or Sims as a game concept. "
+        "{rules}"
         "Write the thought in {lang}.\n"
         "Answer ONLY with a JSON object with these keys:\n"
         '  "thought": the thought,\n'
         '  "mood": {name}\'s mood, one of: {moods}.'
-    ).format(name=name, lang=language, moods=", ".join(MOODS))
+    ).format(name=name, lang=language, rules=NO_ROMANCE_EVER, moods=", ".join(_moods(req.get("romance"))))
     lines = ["CHARACTER: " + describe_sim(sim)]
     where = ["%s: %s" % (k, ctx[k]) for k in ("location", "world", "time", "weekday", "season") if ctx.get(k)]
     if where:
@@ -1243,7 +1269,7 @@ def build_thought_messages(req, notes, talks, thoughts, language="English"):
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n".join(lines)}]
 
 
-def parse_thought(text):
+def parse_thought(text, romance=False):
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
     data = None
     for candidate in (cleaned, (re.search(r"\{.*\}", cleaned, re.S) or [None])[0]):
@@ -1259,7 +1285,7 @@ def parse_thought(text):
         thought = str(data.get("thought") or data.get("reply") or data.get("text") or "")
         mood = str(data.get("mood") or "fine").strip().lower()
     thought = thought.strip().strip('"\u201c\u201d\u00ab\u00bb').strip()
-    return {"thought": thought, "mood": mood if mood in MOODS else "fine"}
+    return {"thought": thought, "mood": mood if mood in _moods(romance) else "fine"}
 
 
 def think(req):
@@ -1274,7 +1300,7 @@ def think(req):
         text, used = CHAIN.complete(provs, messages, usable=lambda x: _has_words(parse_thought(x)["thought"]))
     except ProviderError as e:
         return {"ok": False, "error": str(e)}
-    out = parse_thought(text)
+    out = parse_thought(text, req.get("romance"))
     try:
         add_thought(save_id, sim_id, out["thought"])
     except Exception as e:
@@ -1301,7 +1327,7 @@ def chat(req):
         text, used = CHAIN.complete(provs, messages, usable=lambda x: _has_words(parse_reply(x)["reply"]))
     except ProviderError as e:
         return {"ok": False, "error": str(e)}
-    out = parse_reply(text)
+    out = parse_reply(text, req.get("romance"))
     actor_line = (req.get("message") or "").strip() or out["actor_line"]
     out.update({"ok": True, "provider": used, "actor_line": actor_line})
     if pair is None:
