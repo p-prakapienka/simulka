@@ -367,6 +367,8 @@ class TLSClient(object):
                 raise ValueError("unsupported group")
         except ValueError as e:
             raise TLSError("bad key from the server (%s)" % e)
+        if self._hs_buf:     # the keys change here: no message may continue across it
+            raise TLSError("unexpected answer from the server")
         self.suite, self.group = suite, group
         hname = SUITES[suite][2]
         hlen = crypto.HASH_LEN[hname]
@@ -385,40 +387,26 @@ class TLSClient(object):
         master = crypto.hkdf_extract(hname, derived, zero)
         self._read_keys = _Keys(suite, s_hs)
 
-        certs, leaf = None, None
-        while True:
-            mtype, body, raw = self._read_handshake()
-            if mtype == 8:          # EncryptedExtensions
-                transcript.append(raw)
-            elif mtype == 13:       # CertificateRequest
-                raise TLSError("server asked for a client certificate")
-            elif mtype == 11:       # Certificate
-                r = _Reader(body)
-                r.vec8()
-                lst = _Reader(r.vec24())
-                certs = []
-                while not lst.done():
-                    certs.append(lst.vec24())
-                    lst.vec16()
-                leaf = self._check_certificates(certs)
-                transcript.append(raw)
-            elif mtype == 15:       # CertificateVerify
-                if leaf is None:
-                    raise TLSError("server didn't send a certificate")
-                r = _Reader(body)
-                scheme, sig = r.u16(), r.vec16()
-                self._check_cert_verify(leaf, scheme, sig, th())
-                transcript.append(raw)
-            elif mtype == 20:       # Finished
-                if leaf is None:
-                    raise TLSError("server didn't prove its identity")
-                fk = crypto.hkdf_expand_label(hname, s_hs, b"finished", b"", hlen)
-                if not crypto.const_eq(body, crypto.hmac(hname, fk, th())):
-                    raise TLSError("server's handshake check failed")
-                transcript.append(raw)
-                break
-            else:
-                raise TLSError("unexpected handshake message %d" % mtype)
+        # The server's messages must come in exactly this order, each one once (RFC 8446, section 2)
+        self._expect(8, transcript)                  # EncryptedExtensions
+        r = _Reader(self._expect(11, transcript))    # Certificate
+        r.vec8()
+        lst = _Reader(r.vec24())
+        certs = []
+        while not lst.done():
+            certs.append(lst.vec24())
+            lst.vec16()
+        leaf = self._check_certificates(certs)
+        signed = th()
+        r = _Reader(self._expect(15, transcript))    # CertificateVerify
+        scheme, sig = r.u16(), r.vec16()
+        self._check_cert_verify(leaf, scheme, sig, signed)
+        fk = crypto.hkdf_expand_label(hname, s_hs, b"finished", b"", hlen)
+        expected = crypto.hmac(hname, fk, th())
+        if not crypto.const_eq(self._expect(20, transcript), expected):   # Finished
+            raise TLSError("server's handshake check failed")
+        if self._hs_buf:     # the keys change here: no message may continue across it
+            raise TLSError("unexpected answer from the server")
 
         c_ap = crypto.hkdf_expand_label(hname, master, b"c ap traffic", th(), hlen)
         s_ap = crypto.hkdf_expand_label(hname, master, b"s ap traffic", th(), hlen)
@@ -433,15 +421,6 @@ class TLSClient(object):
         self.leaf = leaf
         return self
 
-    def _check_certificates(self, certs):
-        now = self.now if self.now is not None else time.time()
-        try:
-            return x509.verify_chain(certs, self.host, self.roots, now)
-        except x509.CertError as e:
-            raise TLSError("can't trust %s: %s" % (self.host, e))
-
-    # ---------------- TLS 1.2 (only with allow_tls12) ----------------
-
     def _expect(self, wanted, transcript):
         mtype, body, raw = self._read_handshake()
         if mtype == 13:
@@ -450,6 +429,15 @@ class TLSClient(object):
             raise TLSError("unexpected handshake message %d" % mtype)
         transcript.append(raw)
         return body
+
+    def _check_certificates(self, certs):
+        now = self.now if self.now is not None else time.time()
+        try:
+            return x509.verify_chain(certs, self.host, self.roots, now)
+        except x509.CertError as e:
+            raise TLSError("can't trust %s: %s" % (self.host, e))
+
+    # ---------------- TLS 1.2 (only with allow_tls12) ----------------
 
     def _handshake12(self, suite, server_random, extended, transcript):
         """Everything after the ServerHello (RFC 5246 with RFC 8422 key exchange)."""

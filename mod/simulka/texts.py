@@ -73,6 +73,12 @@ EN = {
     "note_prompt_world": "Something true for the whole save, e.g. \"everyone in town is a vampire\"",
     "save": "Save",
     "note_saved": "Note saved.",
+    "note_not_saved": ("The note was not saved. Another program may be using Simulka AI's files right now. "
+                       "Wait a moment and click Save again.\n\nYour note: {note}"),
+    "notes_not_deleted": ("The notes were not deleted. Another program may be using Simulka AI's files right now. "
+                          "Try again in a moment."),
+    "memory_unreadable": ("Simulka AI can't open its memory right now. Another program may be using the files. "
+                          "Nothing is lost: try again in a moment."),
     "undone": "Removed the last exchange.",
     "nothing_undo": "Nothing to undo.",
     "forgotten": "Memory cleared.",
@@ -87,6 +93,8 @@ EN = {
                    "Now updating or deleting the mod's folder can't erase them."),
     "old_mod_installed": ("The old SimChatter mod is still in your Mods folder, so its menus may show up too. "
                           "Please delete the Mods/SimChatter folder and restart the game."),
+    "setting_not_saved": ("The setting was not saved, nothing has changed. Another program may be using the file "
+                          "Simulka_Settings.txt. If you have it open, close it and try again."),
     "set_gemini": "Gemini key (free, main)...",
     "set_groq": "Groq key (free, backup)...",
     "set_zai": "Z.ai key (free; for Russia and Belarus)...",
@@ -243,6 +251,12 @@ RU = {
     "note_prompt_world": "Что верно для всего сохранения, например: «в городе все — вампиры»",
     "save": "Сохранить",
     "note_saved": "Заметка сохранена.",
+    "note_not_saved": ("Заметка не сохранена. Возможно, файлы Симульки AI сейчас заняты другой программой. "
+                       "Подождите немного и нажмите «Сохранить» ещё раз.\n\nВаша заметка: {note}"),
+    "notes_not_deleted": ("Заметки не удалены. Возможно, файлы Симульки AI сейчас заняты другой программой. "
+                          "Попробуйте ещё раз чуть позже."),
+    "memory_unreadable": ("Симулька AI сейчас не может открыть свою память. Возможно, файлы заняты другой программой. "
+                          "Ничего не потеряно: попробуйте ещё раз чуть позже."),
     "undone": "Последний обмен репликами удалён.",
     "nothing_undo": "Нечего отменять.",
     "forgotten": "Память очищена.",
@@ -257,6 +271,8 @@ RU = {
                    "Теперь обновление или удаление папки мода их не сотрёт."),
     "old_mod_installed": ("Старый мод SimChatter всё ещё лежит в папке Mods, поэтому его пункты меню тоже могут появляться. "
                           "Удалите папку Mods/SimChatter и перезапустите игру."),
+    "setting_not_saved": ("Настройка не сохранена, всё осталось как было. Возможно, файл Simulka_Settings.txt "
+                          "занят другой программой. Если он у вас открыт, закройте его и попробуйте ещё раз."),
     "set_gemini": "Ключ Gemini (бесплатный, основной)...",
     "set_groq": "Ключ Groq (бесплатный, запасной)...",
     "set_zai": "Ключ Z.ai (бесплатный; для России и Беларуси)...",

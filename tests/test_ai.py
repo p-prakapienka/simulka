@@ -7,7 +7,9 @@ import shutil
 import struct
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mod"))
@@ -16,6 +18,7 @@ os.environ["NO_PROXY"] = os.environ["no_proxy"] = "127.0.0.1,localhost"
 os.environ.setdefault("SIMULKA_MOD_DIR", tempfile.mkdtemp())
 
 import fake_ai  # noqa: E402
+from held_files import Held  # noqa: E402
 from simulka import ai, core, migrate, settings, worker  # noqa: E402
 
 
@@ -89,6 +92,458 @@ class SettingsTests(Base):
         self.assertEqual(self.provs(), [])
         self.write_settings(gemini="", ollama="yes")
         self.assertEqual([p["name"] for p in self.provs()], ["Groq", "Ollama"])
+
+
+class SettingsFileTests(Base):
+    """SIM-046: changing a setting must never erase the keys."""
+    TEXT = ("# \u041c\u043e\u0438 \u043a\u043b\u044e\u0447\u0438\r\ngemini_key = AIzaMINE_0123456789\r\n"
+            "language = \u0420\u0443\u0441\u0441\u043a\u0438\u0439\r\nmy_extra = 5\r\n")
+
+    def setUp(self):
+        super(SettingsFileTests, self).setUp()
+        core._waited[:] = [0.0, 0.0]
+
+    def put(self, raw):
+        with open(settings.path(), "wb") as fh:
+            fh.write(raw)
+
+    def raw(self):
+        with open(settings.path(), "rb") as fh:
+            return fh.read()
+
+    def log(self):
+        try:
+            with open(os.path.join(core.data_dir(), "errors.log"), encoding="utf-8") as fh:
+                return fh.read()
+        except FileNotFoundError:
+            return ""
+
+    def test_every_way_notepad_saves(self):
+        for raw in (self.TEXT.encode("utf-8"), self.TEXT.encode("utf-8-sig"), self.TEXT.encode("cp1251"),
+                    b"\xff\xfe" + self.TEXT.encode("utf-16-le"), b"\xfe\xff" + self.TEXT.encode("utf-16-be")):
+            with self.subTest(start=raw[:4]):
+                self.put(raw)
+                self.assertEqual(settings.load()["language"], "\u0420\u0443\u0441\u0441\u043a\u0438\u0439")
+                self.assertTrue(settings.set_value("thoughts", "off"))
+                self.raw().decode("utf-8")
+                s = settings.load()
+                self.assertEqual([s[k] for k in ("gemini_key", "language", "thoughts", "my_extra")],
+                                 ["AIzaMINE_0123456789", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439", "off", "5"])
+
+    def test_missing_codecs_dont_cost_the_keys(self):
+        class Raw(bytes):
+            def decode(self, codec="utf-8", errors="strict"):
+                if codec != "utf-8":
+                    raise LookupError("unknown encoding: " + codec)
+                return bytes.decode(self, codec, errors)
+
+            def replace(self, *args):
+                return Raw(bytes.replace(self, *args))
+
+            def __getitem__(self, i):
+                got = bytes.__getitem__(self, i)
+                return Raw(got) if isinstance(i, slice) else got
+        ansi = settings.parse(settings._decode(Raw(self.TEXT.encode("cp1251"))))
+        self.assertEqual(ansi["language"], "\u0420\u0443\u0441\u0441\u043a\u0438\u0439")
+        utf16 = settings.parse(settings._decode(Raw(b"\xff\xfe" + self.TEXT.encode("utf-16-le"))))
+        for values in (ansi, utf16):
+            self.assertEqual(values["gemini_key"], "AIzaMINE_0123456789")
+
+    def test_file_held_for_a_moment(self):
+        with Held("Simulka_Settings.txt", times=2):
+            self.assertTrue(settings.set_value("language", "Polish"))
+        self.assertEqual(settings.load()["groq_key"], "gsk_FAKEKEY_0123456789")
+
+    def test_file_that_stays_held_is_not_changed(self):
+        settings.load()
+        before = self.raw()
+        for kind in ("read", "replace"):
+            core._waited[:] = [0.0, 0.0]
+            with self.subTest(kind=kind), Held("Simulka_Settings.txt", kinds=(kind,)):
+                start = time.time()
+                self.assertIs(settings.set_value("language", "Polish"), False)
+                self.assertLess(time.time() - start, 0.45)
+                self.assertEqual(settings.load()["gemini_key"], "AIzaFAKEKEY_0123456789")   # as read before
+            self.assertEqual(self.raw(), before)
+            self.assertFalse(os.path.exists(settings.path() + ".tmp"))
+
+    def test_reading_often_neither_waits_nor_fills_the_log(self):
+        with Held("Simulka_Settings.txt"):
+            start = time.time()
+            for _ in range(300):
+                settings.load()
+            self.assertLess(time.time() - start, 0.45)
+        self.assertEqual(self.log().count("could not read"), 1)
+
+    def test_errors_log_never_holds_the_keys(self):
+        self.assertIs(settings.set_value("language", "\ud800"), False)
+        self.assertIn("could not write", self.log())
+        self.assertNotIn("AIzaFAKEKEY", self.log())
+
+
+class HeldMemoryTests(Base):
+    """SIM-045: a memory file that can't be read must never be replaced by an emptier one."""
+
+    def setUp(self):
+        super(HeldMemoryTests, self).setUp()
+        core._waited[:] = [0.0, 0.0]
+        for save in ("1", "household_9"):
+            self.remember(save)
+
+    def remember(self, save):
+        ai.add_note(save, "2", "old note " + save)
+        ai.add_thought(save, "2", "old thought")
+        ai.put_pair(save, "1", "2", {"summary": "They met.", "log": [{"who": "A", "text": "old", "t": 1}]})
+
+    def files(self, *parts):
+        out = {}
+        for folder, _, names in os.walk(os.path.join(core.data_dir(), "memory", *parts)):
+            for name in names:
+                if name == ai.OWES:                 # not memory: only says what is still to be copied
+                    continue
+                with open(os.path.join(folder, name), "rb") as fh:
+                    out[os.path.relpath(os.path.join(folder, name), core.data_dir())] = fh.read()
+        return out
+
+    def test_notes(self):
+        before = self.files()
+        for kind in ("read", "replace"):
+            with self.subTest(kind=kind), Held("notes.json", kinds=(kind,)):
+                for change in (lambda: ai.add_note("1", "2", "new"), lambda: ai.clear_notes("1", "2")):
+                    core._waited[:] = [0.0, 0.0]
+                    start = time.time()
+                    self.assertRaises(OSError, change)
+                    self.assertLess(time.time() - start, 0.45)
+            self.assertEqual(self.files(), before)
+        core._waited[:] = [0.0, 0.0]
+        with Held("notes.json", times=2):
+            ai.add_note("1", "2", "new")
+        self.assertEqual(ai.get_notes("1")["sims"]["2"], ["old note 1", "new"])
+
+    def test_many_held_files_dont_freeze_the_game(self):
+        for n in range(20):
+            ai.put_pair("1", "2", str(100 + n), {"summary": "", "log": []})
+        with Held(".json"):
+            start = time.time()
+            self.assertEqual(ai.recent_talks("1", "2", pairs=20), [])
+            self.assertLess(time.time() - start, 0.45)
+
+    def test_sims_still_talk_and_think(self):
+        before = self.files()
+        for kind in ("read", "replace"):
+            with self.subTest(kind=kind), Held(".json", kinds=(kind,), but="usage.json"):
+                resp = ai.chat(dict(chat_request(), save_id="1"))
+                self.assertEqual((resp["ok"], resp["reply"]), (True, "Reply from gemini"))
+                resp = ai.think({"save_id": "1", "sim": {"id": "2", "name": "Mia"}})
+                self.assertTrue(resp["ok"], resp)
+            self.assertEqual(self.files(), before)
+
+    def test_undo(self):
+        before = self.files()
+        with Held("pair_1_2.json"):
+            self.assertRaises(OSError, ai.undo_pair, "1", "1", "2")
+        self.assertEqual(self.files(), before)
+
+    def test_damaged_file_is_kept(self):
+        folder = os.path.join(core.data_dir(), "damaged")
+        notes = ai._notes_path("1")
+        broken = (b'{"world": ["half', b"", b'{"world": ["\xcf\xf0\xe8"]}')
+        for raw in broken:
+            with open(notes, "wb") as fh:
+                fh.write(raw)
+            for _ in range(3):                      # read often, kept once
+                self.assertEqual(ai.get_notes("1"), {"world": [], "sims": {}})
+            ai.add_note("1", "2", "new")
+            self.assertEqual(ai.get_notes("1")["sims"]["2"], ["new"])
+        kept = []
+        for name in sorted(os.listdir(folder)):
+            with open(os.path.join(folder, name), "rb") as fh:
+                kept.append(fh.read())
+        self.assertEqual(kept, list(broken))
+
+    def test_damaged_file_that_cant_be_copied_is_not_replaced(self):
+        with open(ai._notes_path("1"), "wb") as fh:
+            fh.write(b"{oops")
+        with Held("damaged", kinds=("write",)):
+            self.assertRaises(OSError, ai.add_note, "1", "2", "new")
+        with open(ai._notes_path("1"), "rb") as fh:
+            self.assertEqual(fh.read(), b"{oops")
+
+    def test_save_as_while_a_file_is_held(self):
+        """The new slot gets everything later, also when something new was written there meanwhile."""
+        for name in ("notes.json", "thoughts.json", "pair_1_2.json"):
+            for source in ("1", "household_9"):
+                with self.subTest(name=name, source=source):
+                    new = "5%s%s" % (source[-1], name[:4])
+                    if not ai._has_memory(ai._save_dir(source)):    # retired after the case before
+                        self.remember(source)
+                    with Held(name):
+                        ai.follow_save(source, [new], ["1", "2"])
+                    self.assertFalse(ai._has_memory(ai._save_dir(new)))     # no half copy
+                    self.assertTrue(ai._has_memory(ai._save_dir(source)))   # not retired
+                    ai.add_note(new, "2", "meanwhile")
+                    ai.carry_over_memory(new, new)
+                    self.assertEqual(ai.get_notes(new)["sims"]["2"], ["old note " + source, "meanwhile"])
+                    self.assertEqual(ai.get_pair(new, "1", "2")["summary"], "They met.")
+                    self.assertEqual(ai.get_thoughts(new, "2"), ["old thought"])
+
+    def notes_of(self, save):
+        return ai.get_notes(save)["sims"].get("2", [])
+
+    def names(self):
+        return sorted(n for n in os.listdir(os.path.join(core.data_dir(), "memory")) if n.startswith("save_"))
+
+    def test_first_slot_replaced_while_it_is_still_needed(self):
+        """Held during both saves: the late copy is what the first game had, and the spare is kept till then."""
+        ai.add_note("9", "9001", "another game")
+        with Held("save_1" + os.sep):
+            ai.follow_save("1", ["5"], ["1", "2"])
+            ai.follow_save("9", ["1"], ["9001"])
+            self.assertEqual(ai.get_notes("1")["sims"], {"9001": ["another game"]})
+            ai.add_note("9", "9001", "more")
+            ai.follow_save("9", ["1"], ["9001"])               # and once more
+        self.assertEqual(ai.get_notes("1")["sims"], {"9001": ["another game", "more"]})
+        ai.carry_over_memory(None, "5")
+        self.assertEqual(self.notes_of("5"), ["old note 1"])
+        self.assertNotIn("9001", ai.get_notes("5")["sims"])
+        self.assertFalse([n for n in self.names() if "." in n], self.names())
+
+    def test_first_slot_played_before_the_late_copy(self):
+        """What is written in the first slot after "Save As" stays out of the second one."""
+        with Held("notes.json", kinds=("read",)):
+            ai.follow_save("1", ["5"], ["1", "2"])
+            self.assertRaises(OSError, ai.carry_over_memory, "5", "1")
+            ai.add_thought("1", "2", "only in the first")
+        ai.carry_over_memory("1", "1")
+        ai.carry_over_memory("1", "5")
+        self.assertEqual(self.notes_of("1"), ["old note 1"])
+        self.assertEqual(self.notes_of("5"), ["old note 1"])
+        self.assertIn("only in the first", ai.get_thoughts("1", "2"))
+        self.assertEqual(ai.get_thoughts("5", "2"), ["old thought"])
+
+    def test_written_in_a_replaced_slot_before_the_old_memory_is_put_away(self):
+        ai.add_note("5", "9001", "another game")
+        with Held("save_5" + os.sep):
+            ai.follow_save("1", ["5"], ["1", "2"])
+            ai.add_note("5", "2", "meanwhile")
+            self.assertNotIn("9001", ai.get_notes("5")["sims"])
+        ai.carry_over_memory(None, "7")                        # any other game may be loaded next
+        self.assertEqual(ai.get_notes("5")["sims"], {"2": ["old note 1", "meanwhile"]})
+        self.assertEqual(ai.get_notes("5_replaced")["sims"], {"9001": ["another game"]})
+
+    def test_replaced_by_a_game_without_memory(self):
+        """An empty slot must not take back what was saved over, by adopt_lost_memory either."""
+        for name in os.listdir(os.path.join(core.data_dir(), "memory")):
+            shutil.rmtree(os.path.join(core.data_dir(), "memory", name))
+        ai.add_note("5", "2", "another branch")
+        with Held("save_5" + os.sep):
+            ai.follow_save("8", ["5"], ["3"])
+            self.assertFalse(ai.adopt_lost_memory("5", ["2"]))
+            self.assertEqual(self.notes_of("5"), [])
+        self.assertFalse(ai.adopt_lost_memory("5", ["2"]))
+
+    def test_replaced_slot_when_the_late_copy_cant_be_noted_down(self):
+        """No half-made folder may count, and the game saved over must not show in its place."""
+        def crash(*args):
+            raise KeyboardInterrupt()
+        shutil.rmtree(ai._save_dir("household_9"))
+        ai.add_note("5", "9001", "another game")
+        before = self.files()
+        with mock.patch.object(ai, "_write_json", crash):
+            self.assertRaises(KeyboardInterrupt, ai.follow_save, "1", ["5"], ["1", "2"])
+        with mock.patch.object(core, "write_text", crash):
+            self.assertRaises(KeyboardInterrupt, ai.follow_save, "1", ["5"], ["1", "2"])
+        ai.carry_over_memory(None, "7")
+        self.assertEqual(self.files(), before)
+        with mock.patch.object(core, "write_text", side_effect=OSError(28, "No space left on device")):
+            self.assertFalse(ai.follow_save("1", ["5"], ["1", "2"]))
+        self.assertEqual(ai.get_notes("5")["sims"], {})
+        self.assertEqual(ai.get_notes("5_replaced")["sims"], {"9001": ["another game"]})
+        self.assertTrue(ai.adopt_lost_memory("5", ["1", "2"]))
+        self.assertEqual(self.notes_of("5"), ["old note 1"])
+
+    def test_waiting_slot_replaced_when_that_cant_be_noted_down(self):
+        """It must not get the memory it waited for: that belongs to the game that was saved over."""
+        ai.add_note("9", "9001", "another game")
+        with Held("save_1" + os.sep):
+            ai.follow_save("1", ["5"], ["1", "2"])
+            with mock.patch.object(core, "write_text", side_effect=OSError(28, "No space left on device")):
+                ai.follow_save("9", ["5"], ["9001"])
+        ai.carry_over_memory(None, "5")
+        self.assertEqual(ai.get_notes("5")["sims"], {})
+        self.assertEqual(self.notes_of("1"), ["old note 1"])
+
+    def new_folder_held(self):
+        """Another program looks into each new numbered folder, so it can't get its name."""
+        real = os.rename
+
+        def rename(src, dst, **kwargs):
+            if str(src).endswith(".tmp"):
+                raise PermissionError(13, "The process cannot access the file", src)
+            return real(src, dst, **kwargs)
+        return mock.patch("os.rename", rename)
+
+    def test_replaced_slot_when_the_new_folder_cant_get_its_name(self):
+        """The slot still gets this game's notes, now or later, and not those of a third save."""
+        for source_held in (False, True):
+            for sim in ("9001", "2"):                          # another game, another branch of this one
+                with self.subTest(source_held=source_held, sim=sim):
+                    slot = "5%s%d" % (sim, source_held)
+                    ai.add_note(slot, sim, "saved over")
+                    ai.add_note("8", "2", "third save")        # newer than save 1
+                    core._waited[:] = [0.0, 0.0]
+                    with self.new_folder_held(), Held("save_1" + os.sep, times=None if source_held else 0):
+                        ai.follow_save("1", [slot], ["1", "2"])
+                        self.assertEqual(ai.is_incomplete(slot), source_held)
+                        self.assertNotIn("saved over", str(ai.get_notes(slot)))
+                    ai.carry_over_memory(None, slot)
+                    self.assertEqual(ai.get_notes(slot)["sims"], {"2": ["old note 1"]})
+                    self.assertEqual(ai.get_thoughts(slot, "2"), ["old thought"])
+                    self.assertEqual(ai.get_notes(slot + "_replaced")["sims"], {sim: ["saved over"]})
+                    self.assertFalse([n for n in self.names() if "." in n], self.names())
+
+    def test_crash_when_the_new_folder_cant_get_its_name(self):
+        """After any step the slot has its old notes or this game's, or it's empty and can get them."""
+        real = {name: getattr(os, name) for name in ("rename", "replace", "remove", "makedirs")}
+        memory = os.path.join(core.data_dir(), "memory")
+        shutil.rmtree(ai._save_dir("household_9"))             # an empty slot could take that one's too
+        ai.add_note("5", "9001", "another game")
+        shutil.copytree(memory, memory + "_before")
+        for step in range(1, 100):
+            shutil.rmtree(memory)
+            shutil.copytree(memory + "_before", memory)
+            core._waited[:] = [9e9, time.monotonic()]          # no second tries, so the steps are the same
+            left = [step]
+
+            def counted(name):
+                def call(*args, **kwargs):
+                    left[0] -= 1
+                    if left[0] <= 0:
+                        raise KeyboardInterrupt()
+                    if name == "rename" and str(args[0]).endswith(".tmp"):
+                        raise PermissionError(13, "The process cannot access the file", args[0])
+                    return real[name](*args, **kwargs)
+                return mock.patch.object(os, name, call)
+            with counted("rename"), counted("replace"), counted("remove"), counted("makedirs"):
+                try:
+                    ai.follow_save("1", ["5"], ["1", "2"])
+                    crashed = False
+                except KeyboardInterrupt:
+                    crashed = True
+            ai.carry_over_memory(None, "5")
+            ai.adopt_lost_memory("5", ["1", "2"])
+            with self.subTest(step=step):
+                self.assertIn(ai.get_notes("5")["sims"], ({"2": ["old note 1"]},) if not crashed else
+                              ({"2": ["old note 1"]}, {"9001": ["another game"]}))
+            if not crashed:
+                break
+        self.assertFalse(crashed)
+        self.assertGreater(step, 5)
+
+    def test_players_own_copy_named_like_a_first_version(self):
+        """The mod never makes a save_1.1: that's the player's own, neither read nor touched."""
+        ai._write_json(os.path.join(core.data_dir(), "memory", "save_1.1", "notes.json"),
+                       {"world": [], "sims": {"2": ["my backup"]}})
+        before = self.files("save_1.1")
+        self.assertEqual(self.notes_of("1"), ["old note 1"])
+        ai.add_note("1", "2", "more")
+        ai.follow_save("1", ["5"], ["1", "2"])
+        ai.follow_save("5", ["1"], ["1", "2"])
+        for save in ("1", "5"):
+            self.assertEqual(self.notes_of(save), ["old note 1", "more"])
+        self.assertEqual(self.files("save_1.1"), before)
+
+    def test_number_already_taken_by_a_file(self):
+        ai.add_note("5", "9001", "another game")
+        taken = os.path.join(core.data_dir(), "memory", "save_5.2")
+        with open(taken, "wb") as fh:
+            fh.write(b"mine")
+        ai.follow_save("1", ["5"], ["1", "2"])
+        self.assertEqual(self.notes_of("5"), ["old note 1"])
+        self.assertTrue(os.path.isfile(taken))
+
+    def test_saved_on_while_the_copy_waits(self):
+        """1 to 5 to 6 to 1, all while held: every slot gets the notes."""
+        with Held(os.path.join("save_1", "notes.json")):
+            for old, new in (("1", "5"), ("5", "6"), ("6", "1")):
+                ai.follow_save(old, [new], ["1", "2"])
+        ai.carry_over_memory(None, "6")
+        for save in ("1", "5", "6"):
+            self.assertEqual(self.notes_of(save), ["old note 1"])
+        self.assertFalse([n for n in self.names() if "." in n], self.names())
+
+    def test_newest_numbered_folder_is_read_and_becomes_the_save(self):
+        for number in (2, 9, 10):
+            ai._write_json(os.path.join(ai.core.data_dir(), "memory", "save_1.%d" % number, "notes.json"),
+                           {"world": [], "sims": {"2": ["version %d" % number]}})
+        self.assertEqual(self.notes_of("1"), ["version 10"])
+        ai.carry_over_memory(None, "1")
+        self.assertEqual(self.notes_of("1"), ["version 10"])
+        self.assertFalse([n for n in self.names() if "." in n], self.names())
+
+    def test_many_saves_while_another_slots_late_copy_file_is_held(self):
+        """Numbered folders may pile up meanwhile; afterwards they are all gone."""
+        ai.add_note("5", "2", "another branch")
+        ai.add_note("3", "9001", "another game")
+        with open(os.path.join(ai._save_dir("3"), ai.OWES), "wb") as fh:
+            fh.write(b"{}")
+        with Held(os.path.join("save_3", ai.OWES)):
+            for _ in range(11):
+                ai.follow_save("1", ["5"], ["1", "2"])
+                self.assertEqual(self.notes_of("5"), ["old note 1"])
+        ai.carry_over_memory(None, "7")
+        self.assertEqual(self.notes_of("5"), ["old note 1"])
+        self.assertEqual(self.notes_of("1"), ["old note 1"])
+        self.assertEqual(ai.get_notes("3")["sims"], {"9001": ["another game"]})
+        self.assertFalse([n for n in self.names() if "." in n], self.names())
+
+    def test_new_game_saved_while_held(self):
+        """Its slot and the autosave slot both get the memory; only then is it retired."""
+        with Held(os.path.join("save_household_9", "notes.json")):
+            ai.follow_save("household_9", ["5", "90"], ["1", "2"])
+            self.assertRaises(OSError, ai.carry_over_memory, "5", "5", "9")
+        ai.carry_over_memory("5", "5", "9")
+        for save in ("5", "90"):
+            self.assertEqual(self.notes_of(save), ["old note household_9"])
+        self.assertNotIn("save_household_9", self.names())
+
+    def test_held_slot_may_be_this_same_game(self):
+        """Whose memory the slot has can't be read: found out later (SIM-042: its own must not be replaced)."""
+        ai.add_note("5", "2", "its own")
+        ai.add_note("6", "9001", "another game")
+        for slot, expected in (("5", {"2": ["its own", "old note household_9"]}), ("6", {"2": ["old note household_9"]})):
+            with self.subTest(slot=slot):
+                if not ai._has_memory(ai._save_dir("household_9")):
+                    self.remember("household_9")
+                with Held("save_%s%s" % (slot, os.sep)):
+                    ai.follow_save("household_9", [slot], ["1", "2"])
+                    self.assertNotIn("9001", ai.get_notes(slot)["sims"])
+                ai.carry_over_memory(None, slot)
+                notes = ai.get_notes(slot)["sims"]
+                self.assertEqual({k: sorted(v) for k, v in notes.items()}, expected)
+
+    def test_carry_over_while_a_file_is_held(self):
+        before = self.files()
+        for old, household in ((None, "9"), ("1", None)):
+            with self.subTest(old=old), Held("notes.json"):
+                self.assertRaises(OSError, ai.carry_over_memory, old, "6", household)
+            self.assertEqual(self.files(), before)
+        ai.carry_over_memory("6", "6", "9")
+        self.assertEqual(ai.get_notes("6")["sims"]["2"], ["old note 1", "old note household_9"])
+
+    def test_leftovers_wait_until_they_can_be_read(self):
+        ai.add_note("1_replaced", "2", "pushed aside")
+        for held, change in (("save_1_replaced", lambda: ai.recover_memory("1", ["2"])),
+                             ("recover.json", lambda: ai.recover_memory("1", ["2"])),
+                             ("notes.json", lambda: ai.adopt_lost_memory("8", ["2"])),
+                             ("save_1" + os.sep, lambda: ai._merge_memory(ai._save_dir("household_9"), ai._save_dir("1")))):
+            before = self.files("save_1")
+            with self.subTest(held=held), Held(held, kinds=("read",)):
+                self.assertRaises(OSError, change)
+            self.assertEqual(self.files("save_1"), before)
+            self.assertFalse(ai._has_memory(ai._save_dir("8")))
+        self.assertTrue(ai.recover_memory("1", ["2"]))
+        self.assertIn("pushed aside", ai.get_notes("1")["sims"]["2"])
 
 
 class ChainTests(Base):

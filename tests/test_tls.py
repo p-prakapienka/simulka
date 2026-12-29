@@ -439,5 +439,154 @@ class OwnTLSAgainstOpenSSL(unittest.TestCase):
             srv.shutdown()
 
 
+@unittest.skipUnless(shutil.which("openssl"), "openssl command not installed")
+class SetupMessageOrder(unittest.TestCase):
+    """A small TLS 1.3 server made of the mod's own helpers: the setup messages must come in order."""
+    EE, CERT, VERIFY, FIN = 8, 11, 15, 20
+    RIGHT = (EE, CERT, VERIFY, FIN)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.mkdtemp()
+        p = make_pki(cls.dir)
+        cls.roots = x509.RootStore(open(p("roots.pem")).read())
+        cls.certs = [x509.pem_blocks(open(p(n + ".crt")).read())[0] for n in ("leafec", "inter")]
+        _openssl("ec", "-in", p("leafec.key"), "-outform", "DER", "-out", p("leafec.der"))
+        with open(p("leafec.der"), "rb") as fh:
+            cls.key = int.from_bytes(fh.read().split(b"\x02\x01\x01\x04\x20", 1)[1][:32], "big")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.dir, ignore_errors=True)
+
+    def sign(self, transcript_hash):
+        curve = crypto.P256
+        content = b"\x20" * 64 + b"TLS 1.3, server CertificateVerify\x00" + transcript_hash
+        z, k = int.from_bytes(crypto.digest("sha256", content), "big"), 0x1234567
+        r = curve.mul(k, curve.g)[0] % curve.n
+        s = pow(k, curve.n - 2, curve.n) * (z + r * self.key) % curve.n
+
+        def number(x):
+            b = x.to_bytes(x.bit_length() // 8 + 1, "big")
+            return b"\x02" + tls._u8(b)
+        return b"\x30" + tls._u8(number(r) + number(s))
+
+    def serve(self, sock, order, suite, one_record, wrong_signature, after_hello, after_finished, got):
+        conn = tls.TLSClient(sock, "", None)      # used for its record layer only
+        _, body, hello = conn._read_handshake()
+        r = tls._Reader(body)
+        r.take(34)
+        session = r.vec8()
+        r.vec16(), r.vec8()
+        exts = tls._Reader(r.vec16())
+        while True:
+            kind, data = exts.u16(), exts.vec16()
+            if kind == 51:
+                break
+        shares = tls._Reader(tls._Reader(data).vec16())
+        shares.u16()
+        priv, pub = crypto.x25519_keypair()
+        shared = crypto.x25519(priv, shares.vec16())
+        body = (b"\x03\x03" + crypto.random_bytes(32) + tls._u8(session) + suite.to_bytes(2, "big") + b"\x00" +
+                tls._u16(tls._ext(43, b"\x03\x04") + tls._ext(51, b"\x00\x1d" + tls._u16(pub))))
+        messages = [hello, b"\x02" + tls._u24(body)]
+        conn.version = 0x0304
+        conn._write_record(tls.CT_HANDSHAKE, messages[1] + after_hello)
+
+        name = tls.SUITES[suite][2]
+        size = crypto.HASH_LEN[name]
+        label = crypto.hkdf_expand_label
+
+        def so_far():
+            return crypto.digest(name, b"".join(messages))
+
+        def step(secret, value):
+            return crypto.hkdf_extract(name, label(name, secret, b"derived", crypto.digest(name, b""), size), value)
+        hs = step(crypto.hkdf_extract(name, bytes(size), bytes(size)), shared)
+        c_hs, s_hs = (label(name, hs, x, so_far(), size) for x in (b"c hs traffic", b"s hs traffic"))
+        conn._write_keys, conn._read_keys = tls._Keys(suite, s_hs), tls._Keys(suite, c_hs)
+        flight = []
+        for kind in order:
+            if kind == self.EE:
+                body = b"\x00\x00"
+            elif kind == self.CERT:
+                body = b"\x00" + tls._u24(b"".join(tls._u24(c) + b"\x00\x00" for c in self.certs))
+            elif kind == self.VERIFY:
+                body = b"\x04\x03" + tls._u16(self.sign(so_far() if not wrong_signature else bytes(size)))
+            elif kind == self.FIN:
+                body = crypto.hmac(name, label(name, s_hs, b"finished", b"", size), so_far())
+            else:
+                body = b"\x00\x00\x00"
+            messages.append(bytes([kind]) + tls._u24(body))
+            flight.append(messages[-1])
+        flight[-1] += after_finished
+        for part in [b"".join(flight)] if one_record else flight:
+            conn._write_record(tls.CT_HANDSHAKE, part)
+        master = step(hs, bytes(size))
+        c_ap, s_ap = (label(name, master, x, so_far(), size) for x in (b"c ap traffic", b"s ap traffic"))
+        try:
+            conn._read_handshake()                # the client's Finished
+            got.append("finished")
+            conn._write_keys, conn._read_keys = tls._Keys(suite, s_ap), tls._Keys(suite, c_ap)
+            got.append(conn.recv())
+            conn.sendall(b"pong")
+        except tls.TLSError:
+            pass
+
+    def connect(self, order, suite=0x1303, one_record=False, wrong_signature=False, after_hello=b"",
+                after_finished=b""):
+        """(the error or None, what the server got after its own messages)"""
+        ours, theirs = socket.socketpair()
+        ours.settimeout(10)
+        theirs.settimeout(10)
+        got = []
+        server = threading.Thread(target=self.serve, args=(theirs, order, suite, one_record, wrong_signature,
+                                                           after_hello, after_finished, got))
+        server.start()
+        error = None
+        try:
+            conn = tls.TLSClient(ours, "localhost", self.roots).handshake()
+            conn.sendall(b"ping")
+            self.assertEqual(conn.recv(), b"pong")
+        except tls.TLSError as e:
+            error = str(e)
+        finally:
+            ours.close()
+            server.join(10)
+            theirs.close()
+        return error, got
+
+    def test_right_order_works(self):
+        for suite in tls.SUITES:
+            for one_record in (False, True):
+                self.assertEqual(self.connect(self.RIGHT, suite, one_record), (None, ["finished", b"ping"]))
+
+    def test_any_other_order_is_refused(self):
+        ee, cert, verify, fin = self.RIGHT
+        for order in ((ee, cert, fin), (ee, verify, fin), (cert, verify, fin), (ee, fin), (fin,),      # missing
+                      (cert, ee, verify, fin), (ee, verify, cert, fin), (ee, cert, fin, verify),       # swapped
+                      (ee, ee, cert, verify, fin), (ee, cert, cert, verify, fin),                      # repeated
+                      (ee, cert, verify, verify, fin), (ee, cert, verify, cert, fin),
+                      (ee, cert, verify, ee, fin), (ee, cert, verify, 4, fin), (4,) + self.RIGHT):     # extra
+            for one_record in (False, True):
+                with self.subTest(order=order, one_record=one_record):
+                    error, got = self.connect(order, one_record=one_record)
+                    self.assertIn("unexpected handshake message", str(error))
+                    self.assertEqual(got, [])
+
+    def test_wrong_signature_is_refused(self):
+        self.assertEqual(self.connect(self.RIGHT, wrong_signature=True), ("server's signature check failed", []))
+
+    def test_certificate_request_has_its_own_message(self):
+        error, got = self.connect((8, 13, 11, 15, 20))
+        self.assertEqual((error, got), ("server asked for a client certificate", []))
+
+    def test_nothing_may_be_left_over_where_the_keys_change(self):
+        for extra in ({"after_hello": b"\x08\x00\x00\x02\x00\x00"}, {"after_hello": b"\x08"},
+                      {"after_finished": b"\x04\x00\x00\x00"}, {"after_finished": b"\x04"}):
+            with self.subTest(**extra):
+                self.assertEqual(self.connect(self.RIGHT, **extra), ("unexpected answer from the server", []))
+
+
 if __name__ == "__main__":
     unittest.main()

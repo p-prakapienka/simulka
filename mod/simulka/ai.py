@@ -393,7 +393,10 @@ class ProviderChain(object):
 
     def _load_usage(self):
         if self.usage is None:
-            self.usage = _read_json(self._usage_path(), {})
+            try:
+                self.usage = _read_json(self._usage_path(), {})
+            except OSError:
+                self.usage = {}
         if self.usage.get("day") != time.strftime("%Y-%m-%d"):
             self.usage = {"day": time.strftime("%Y-%m-%d"), "counts": {}}
         return self.usage
@@ -470,17 +473,45 @@ def _write_json(path, data):
     folder = os.path.dirname(path)
     if not os.path.isdir(folder):
         os.makedirs(folder)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=1)
-    os.replace(tmp, path)
+    core.write_text(path, json.dumps(data, ensure_ascii=False, indent=1))
 
 
 def _read_json(path, default):
+    """The default if there's no such file. Raises OSError if it's there but can't be read: then
+    nobody knows what is in it, so it must not be written over or taken for empty.
+    A damaged file is copied to SimulkaData/damaged first and then counts as the default."""
     try:
-        with open(path, "r", encoding="utf-8") as fh:
-            return json.load(fh)
-    except (OSError, ValueError):
+        raw = core.read_bytes(path)
+    except FileNotFoundError:
+        return default
+    try:
+        return json.loads(raw.decode("utf-8").lstrip("\ufeff"))
+    except ValueError as e:
+        _keep_damaged(path, raw, e)
+        return default
+
+
+def _keep_damaged(path, raw, problem):
+    folder = os.path.join(core.data_dir(), "damaged")
+    if not os.path.isdir(folder):
+        os.makedirs(folder)
+    base = os.path.join(folder, "%s_%s" % (os.path.basename(os.path.dirname(path)), os.path.basename(path)))
+    n = 1
+    while os.path.exists("%s.%d" % (base, n)):
+        if core.read_bytes("%s.%d" % (base, n)) == raw:
+            return                 # this one is kept already
+        n += 1
+    with open("%s.%d" % (base, n), "wb") as fh:
+        fh.write(raw)
+    core.log_error("%s is damaged (%s); kept a copy: %s.%d" % (path, problem, base, n))
+
+
+def _or(default, read, *args):
+    """For what the AI is told: a memory file that can't be read must not stop the Sims from talking."""
+    try:
+        return read(*args)
+    except OSError as e:
+        core.log_error("memory can't be read right now: %r" % (e,))
         return default
 
 
@@ -488,8 +519,26 @@ def _safe(part):
     return re.sub(r"[^A-Za-z0-9_-]", "_", str(part))[:60] or "x"
 
 
+# A save's memory folder, exactly as named here. Anything else in the memory folder (a player's own
+# save_5.old or save_5.zip, a folder _start_over is still making) is neither read nor touched.
+FOLDER_NAME = re.compile(r"(save_[A-Za-z0-9_-]+)(?:\.([2-9]|[1-9][0-9]+))?")
+
+
+def _versions(name):
+    """The folders of one save, oldest first: save_5, save_5.2, save_5.3... There is more than one only
+    while a held file keeps an older one from being put away (see _start_over)."""
+    root = os.path.join(core.data_dir(), "memory")
+    found = []
+    for n in os.listdir(root) if os.path.isdir(root) else []:
+        m = FOLDER_NAME.fullmatch(n)
+        if m and m.group(1) == name and os.path.isdir(os.path.join(root, n)):
+            found.append((int(m.group(2) or 1), os.path.join(root, n)))
+    return [folder for _, folder in sorted(found)]
+
+
 def _save_dir(save_id):
-    return os.path.join(core.data_dir(), "memory", "save_" + _safe(save_id))
+    name = "save_" + _safe(save_id)
+    return (_versions(name) or [os.path.join(core.data_dir(), "memory", name)])[-1]
 
 
 def _pair_path(save_id, a, b):
@@ -560,26 +609,192 @@ def _merge_memory(src, dst):
     """Copy one save's memory folder into another without losing anything already there."""
     if not os.path.isdir(dst):
         os.makedirs(dst)
-    for name in os.listdir(src):
+    merged, new = [], []           # read everything first: nothing changes if one file can't be read
+    for name in _memory_files(src):
         s, d = os.path.join(src, name), os.path.join(dst, name)
         if name == "notes.json":
-            _write_json(d, _merge_notes(_read_json(s, {}), _read_json(d, {})))
+            merged.append((d, _merge_notes(_read_json(s, {}), _read_json(d, {}))))
         elif name.startswith("pair_") and os.path.exists(d):
-            _write_json(d, _merge_pair(_read_json(s, {}), _read_json(d, {})))
+            merged.append((d, _merge_pair(_read_json(s, {}), _read_json(d, {}))))
         elif name == "thoughts.json" and os.path.exists(d):
-            _write_json(d, dict(_read_json(s, {}), **_read_json(d, {})))
-        elif os.path.isfile(s) and not name.endswith(".tmp") and not os.path.exists(d):
-            shutil.copy2(s, d)
+            merged.append((d, dict(_read_json(s, {}), **_read_json(d, {}))))
+        elif os.path.isfile(s) and not os.path.exists(d):
+            new.append((s, d))
+    for d, data in merged:
+        _write_json(d, data)
+    for s, d in new:
+        _copy_file(s, d)
+
+
+def _copy_file(src, dst):
+    def copy():
+        shutil.copy2(src, dst + ".tmp")
+        os.replace(dst + ".tmp", dst)
+    core.patiently(copy)
+
+
+def _leftovers():
+    """The folders that recover_memory may still use, from recover.json. It's written the first time."""
+    root = os.path.join(core.data_dir(), "memory")
+    list_path = os.path.join(root, "recover.json")
+    left = _read_json(list_path, None)
+    if left is None:
+        left = sorted(n for n in os.listdir(root) if n.startswith("save_")
+                      and (n.endswith("_replaced") or n.startswith("save_" + UNSAVED_PREFIX)))
+        _write_json(list_path, left)
+    return left
+
+
+def _not_a_leftover(folder):
+    """Call before this version puts memory aside: the list of old folders must exist by then, and
+    must not have this name on it, or notes deleted later would come back."""
+    try:
+        left, name = _leftovers(), os.path.basename(folder)
+        if name in left:
+            _write_json(os.path.join(os.path.dirname(folder), "recover.json"), [n for n in left if n != name])
+    except OSError as e:
+        core.log_error("recover.json can't be updated right now: %r" % (e,))
 
 
 def _retire(folder, save_id):
     """This memory now lives in a save: keep the folder under a name nothing reads. The name can be
     taken (the same household again), and Windows then refuses to rename (SIM-042)."""
+    if _is_owed(folder):
+        return                     # another save still has to copy it
     base = "%s_moved_to_%s" % (folder, _safe(save_id))
     name, n = base, 2
     while os.path.exists(name):
         name, n = "%s_%d" % (base, n), n + 1
-    os.rename(folder, name)
+    _not_a_leftover(folder)
+    core.patiently(lambda: os.rename(folder, name))
+
+
+# Memory that can't be copied to a save yet, because another program holds a file, is copied later.
+# Until then this file in the save's folder names the folders it still has to come from:
+# {folder: None, or the Sims it must be about}. It's on disk because the player may leave the game
+# first. A folder named here isn't written to, renamed or deleted, so what comes late is exactly
+# what the game had when it was saved.
+OWES = "late_copy.txt"
+
+
+def _is_waiting(folder):
+    return os.path.exists(os.path.join(folder, OWES))
+
+
+def is_incomplete(save_id):
+    """True while this save still has to get memory from another folder."""
+    with _lock:
+        return _is_waiting(_save_dir(save_id))
+
+
+def _owes(folder):
+    path = os.path.join(folder, OWES)
+    owes = _read_json(path, {}) if _is_waiting(folder) else {}
+    if isinstance(owes, dict) and all(
+            FOLDER_NAME.fullmatch(name) and (sims is None or isinstance(sims, list) and all(isinstance(i, str) for i in sims))
+            for name, sims in owes.items()):
+        return owes
+    _keep_damaged(path, core.read_bytes(path), "not a list of folders")
+    return {}
+
+
+def _folders():
+    root = os.path.join(core.data_dir(), "memory")
+    return [os.path.join(root, n) for n in sorted(os.listdir(root) if os.path.isdir(root) else [])
+            if FOLDER_NAME.fullmatch(n) and "_moved_to_" not in n and not n.endswith("_replaced")
+            and os.path.isdir(os.path.join(root, n))]
+
+
+def _is_owed(folder):
+    try:
+        return any(os.path.basename(folder) in _owes(f) for f in _folders())
+    except OSError:
+        return True                # nobody knows right now: leave the folder alone
+
+
+def _start_over(save_id, sources):
+    """From now on this save's memory is only what comes from these folders (see OWES). What it had
+    stays in the older folder, which nothing reads, until _catch_up can put it away. If no newer
+    folder can be made, it's put away at once and the save starts over under its plain name."""
+    folder = _save_dir(save_id)
+    if not sources and not os.path.isdir(folder):
+        return
+    name, _, number = os.path.basename(folder).partition(".")
+    base = os.path.join(os.path.dirname(folder), name)
+    try:
+        if _has_memory(folder) or _is_owed(folder):
+            number = int(number or 1) + 1
+            while os.path.exists("%s.%d" % (base, number)):
+                number += 1
+            folder = "%s.%d" % (base, number)
+            try:                       # it gets its name, and so counts, only when it's complete
+                _write_json(os.path.join(folder + ".tmp", OWES), sources)
+                core.patiently(lambda: os.rename(folder + ".tmp", folder))
+            except OSError:
+                shutil.rmtree(folder + ".tmp", ignore_errors=True)
+                raise
+        else:
+            _write_json(os.path.join(folder, OWES), sources)
+    except OSError:
+        # For example, another program looks into the new folder, so it can't get its name. What the
+        # slot had must still not pass for this game's. If even this list can't be written, the slot is
+        # empty and gets the game's memory from its other saves (see adopt_lost_memory).
+        if not _put_away(_versions(name), base):
+            raise
+        _write_json(os.path.join(base, OWES), sources)
+
+
+def _settle(folder, waiting=()):
+    """Bring the memory this folder still has to get. Raises OSError if that's not possible yet.
+    waiting: the folders that wait for this one. It can't wait for them (or for itself) too."""
+    waiting += (os.path.basename(folder),)
+    sources = {name: sims for name, sims in _owes(folder).items() if name not in waiting}
+    for name, sims in sources.items():
+        src = os.path.join(os.path.dirname(folder), name)
+        if not os.path.isdir(src):
+            continue
+        _settle(src, waiting)
+        if _has_memory(src) and (sims is None or _sims_in(src) & set(sims)):
+            (_merge_memory if _has_memory(folder) else _copy_memory)(src, folder)
+    if _is_waiting(folder):
+        core.patiently(lambda: os.remove(os.path.join(folder, OWES)))
+    for name in sources:
+        src = os.path.join(os.path.dirname(folder), name)
+        if name.startswith("save_" + UNSAVED_PREFIX) and os.path.isdir(src):
+            _retire(src, os.path.basename(folder)[len("save_"):].partition(".")[0])
+
+
+def _catch_up():
+    """Finish what held files prevented, for all saves. Returns the last problem, or None.
+    Whatever is wrong with one folder, the others still get their turn."""
+    problem = None
+    for folder in _folders():
+        try:
+            _settle(folder)
+        except Exception as e:
+            problem = e
+    for name in sorted(set(os.path.basename(f).partition(".")[0] for f in _folders())):
+        try:
+            _put_away_older(name)
+        except Exception as e:
+            problem = e
+    return problem
+
+
+def _put_away_older(name):
+    folders = _versions(name)
+    base = os.path.join(os.path.dirname(folders[-1]), name)
+    if _put_away(folders[:-1], base) and folders[-1] != base and not _is_owed(folders[-1]):
+        core.patiently(lambda: os.rename(folders[-1], base))
+
+
+def _put_away(folders, base):
+    """Oldest first, so an older one never becomes the save's memory again. True if all are gone."""
+    for folder in folders:
+        if _is_owed(folder):
+            return False
+        _set_aside(folder, base + "_replaced")
+    return True
 
 
 def carry_over_memory(old_save_id, new_save_id, household_id=None):
@@ -590,11 +805,15 @@ def carry_over_memory(old_save_id, new_save_id, household_id=None):
     slot number. Returns True if something was brought over."""
     with _lock:
         moved = False
+        if old_save_id != new_save_id and _is_owed(_save_dir(new_save_id)):
+            _catch_up()
+            if _is_owed(_save_dir(new_save_id)):       # another save still has to copy it as it is now
+                _start_over(new_save_id, {os.path.basename(_save_dir(new_save_id)): None})
         new_dir = _save_dir(new_save_id)
         # 1. The memory of this household from before its game was first saved.
         if household_id and not str(new_save_id).startswith(UNSAVED_PREFIX):
             unsaved = _save_dir(UNSAVED_PREFIX + str(household_id))
-            if os.path.isdir(unsaved) and os.listdir(unsaved):
+            if os.path.isdir(unsaved) and os.listdir(unsaved) and not _is_owed(unsaved):
                 _merge_memory(unsaved, new_dir)
                 _retire(unsaved, new_save_id)
                 core.log_error("memory of the unsaved game moved to save %s" % new_save_id)
@@ -602,34 +821,53 @@ def carry_over_memory(old_save_id, new_save_id, household_id=None):
         # 2. The same game saved into another slot ("Save As"): copy, if the new slot has none yet.
         if old_save_id and old_save_id != new_save_id:
             old_dir = _save_dir(old_save_id)
-            if os.path.isdir(old_dir) and os.listdir(old_dir) and not (os.path.isdir(new_dir) and os.listdir(new_dir)):
-                _merge_memory(old_dir, new_dir)
-                core.log_error("memory of save %s copied to save %s" % (old_save_id, new_save_id))
+            if (_has_memory(old_dir) or _is_waiting(old_dir)) and not (_has_memory(new_dir) or _is_waiting(new_dir)):
+                _start_over(new_save_id, {os.path.basename(old_dir): None})
+                core.log_error("memory of save %s goes to save %s" % (old_save_id, new_save_id))
                 moved = True
+        problem = _catch_up()
+        if problem and _is_waiting(_save_dir(new_save_id)):
+            raise problem                              # it's tried again next time
         return moved
 
 
+def _memory_files(folder):
+    return [n for n in os.listdir(folder) if not n.endswith(".tmp") and n != OWES]
+
+
 def _has_memory(folder):
-    return os.path.isdir(folder) and any(not n.endswith(".tmp") for n in os.listdir(folder))
+    return os.path.isdir(folder) and bool(_memory_files(folder))
 
 
 def _copy_memory(src, dst):
+    """All or nothing, into a folder without memory: half a copy would pass for the save's own memory."""
     if not os.path.isdir(dst):
         os.makedirs(dst)
-    for name in os.listdir(src):
-        s = os.path.join(src, name)
-        if os.path.isfile(s) and not name.endswith(".tmp"):
-            shutil.copy2(s, os.path.join(dst, name))
+    done = []
+    try:
+        for name in _memory_files(src):
+            s, d = os.path.join(src, name), os.path.join(dst, name)
+            if os.path.isfile(s):
+                _copy_file(s, d)
+                done.append(d)
+    except OSError:
+        for d in done:
+            try:
+                os.remove(d)
+            except OSError:
+                pass
+        raise
 
 
-def _set_aside(folder):
+def _set_aside(folder, spare):
     """Keep the one most recent copy of memory that a save replaced, just in case."""
     if not _has_memory(folder):
+        shutil.rmtree(folder)
         return
-    spare = folder + "_replaced"
+    _not_a_leftover(spare)
     if os.path.isdir(spare):
         shutil.rmtree(spare)
-    os.rename(folder, spare)
+    core.patiently(lambda: os.rename(folder, spare))
 
 
 def follow_save(old_save_id, new_save_ids, sim_ids=()):
@@ -641,26 +879,41 @@ def follow_save(old_save_id, new_save_ids, sim_ids=()):
     with _lock:
         ids = set(str(i) for i in sim_ids)
         unsaved = str(old_save_id).startswith(UNSAVED_PREFIX)
+        _catch_up()
         src = _save_dir(old_save_id)
-        has = _has_memory(src)
-        done = []
+        has = _has_memory(src) or _is_waiting(src)
+        brought = []
         for new_id in new_save_ids:
             if str(new_id) == str(old_save_id):
                 continue
-            dst = _save_dir(new_id)
-            if (unsaved or not has) and _has_memory(dst) and _sims_in(dst) & ids:
+            sources = {os.path.basename(src): None} if has else {}
+            try:
+                dst = _save_dir(new_id)
+                same = False
+                if (unsaved or not has) and _has_memory(dst):
+                    try:
+                        same = bool(_sims_in(dst) & ids)
+                    except OSError:                    # whose memory is it? _settle finds out later
+                        sources[os.path.basename(dst)] = sorted(ids)
+                if same and not has:
+                    continue
+                if same and _is_owed(dst):
+                    sources[os.path.basename(dst)] = None
+                    same = False
+                if same:
+                    _write_json(os.path.join(dst, OWES), dict(_owes(dst), **sources))
+                else:
+                    _start_over(new_id, sources)
                 if has:
-                    _merge_memory(src, dst)
-                    done.append(str(new_id))
-                continue
-            _set_aside(dst)
-            if has:
-                _copy_memory(src, dst)
-                done.append(str(new_id))
+                    brought.append(str(new_id))
+            except OSError as e:
+                core.log_error("memory of save %s could not go to save %s: %r" % (old_save_id, new_id, e))
+        problem = _catch_up()
+        if problem:
+            core.log_error("memory files are held; the rest is done later: %r" % (problem,))
+        done = [i for i in brought if not _is_waiting(_save_dir(i))]
         if done:
             core.log_error("memory of save %s went with the game to save %s" % (old_save_id, ", ".join(done)))
-            if unsaved:
-                _retire(src, done[0])
         return bool(done)
 
 
@@ -692,7 +945,8 @@ def adopt_lost_memory(save_id, sim_ids):
         for name in os.listdir(root):
             folder = os.path.join(root, name)
             if (folder == dst or not name.startswith("save_") or "_moved_to_" in name
-                    or name.endswith("_replaced") or not _has_memory(folder)):
+                    or name.endswith("_replaced") or not _has_memory(folder) or _is_waiting(folder)
+                    or folder != _save_dir(name[len("save_"):].partition(".")[0])):
                 continue
             if not (_sims_in(folder) & ids):
                 continue
@@ -716,11 +970,7 @@ def recover_memory(save_id, sim_ids):
         if not os.path.isdir(root):
             return False
         list_path = os.path.join(root, "recover.json")
-        left = _read_json(list_path, None)
-        if left is None:
-            left = sorted(n for n in os.listdir(root) if n.startswith("save_")
-                          and (n.endswith("_replaced") or n.startswith("save_" + UNSAVED_PREFIX)))
-            _write_json(list_path, left)
+        left = _leftovers()
         ids = set(str(i) for i in sim_ids)
         dst = _save_dir(save_id)
         used = []
@@ -815,7 +1065,9 @@ def recent_talks(save_id, sim_id, pairs=3, lines=4):
                 found.append((os.path.getmtime(path), path))
         out = []
         for _, path in sorted(found, reverse=True)[:pairs]:
-            pair = _read_json(path, {"summary": "", "log": []})
+            pair = _or(None, _read_json, path, {"summary": "", "log": []})
+            if pair is None:
+                continue
             out.append((pair.get("summary") or "",
                         ["%s: %s" % (e.get("who"), e.get("text")) for e in pair.get("log", [])[-lines:]]))
         return out
@@ -1016,14 +1268,17 @@ def think(req):
     provs = providers_from_settings(s)
     save_id = req.get("save_id", "default")
     sim_id = (req.get("sim") or {}).get("id")
-    messages = build_thought_messages(req, get_notes(save_id), recent_talks(save_id, sim_id),
-                                      get_thoughts(save_id, sim_id), language=s.get("language") or "English")
+    messages = build_thought_messages(req, _or({}, get_notes, save_id), _or([], recent_talks, save_id, sim_id),
+                                      _or([], get_thoughts, save_id, sim_id), language=s.get("language") or "English")
     try:
         text, used = CHAIN.complete(provs, messages, usable=lambda x: _has_words(parse_thought(x)["thought"]))
     except ProviderError as e:
         return {"ok": False, "error": str(e)}
     out = parse_thought(text)
-    add_thought(save_id, sim_id, out["thought"])
+    try:
+        add_thought(save_id, sim_id, out["thought"])
+    except Exception as e:
+        core.log_error("thought not remembered: %r" % (e,))
     out.update({"ok": True, "provider": used})
     return out
 
@@ -1039,15 +1294,20 @@ def chat(req):
     actor, target = req.get("actor") or {}, req.get("target") or {}
     a, b = actor.get("id"), target.get("id")
     an, tn = actor.get("name", "?"), target.get("name", "?")
-    pair = get_pair(save_id, a, b)
-    messages = build_messages(req, pair, get_notes(save_id), language=s.get("language") or "English",
-                              thoughts=get_thoughts(save_id, b))
+    pair = _or(None, get_pair, save_id, a, b)
+    messages = build_messages(req, pair or {}, _or({}, get_notes, save_id), language=s.get("language") or "English",
+                              thoughts=_or([], get_thoughts, save_id, b))
     try:
         text, used = CHAIN.complete(provs, messages, usable=lambda x: _has_words(parse_reply(x)["reply"]))
     except ProviderError as e:
         return {"ok": False, "error": str(e)}
     out = parse_reply(text)
     actor_line = (req.get("message") or "").strip() or out["actor_line"]
+    out.update({"ok": True, "provider": used, "actor_line": actor_line})
+    if pair is None:
+        pair = _or(None, get_pair, save_id, a, b)      # perhaps it can be read by now
+    if pair is None:
+        return out                                     # the player still sees the answer
     stamp = int(time.time())
     if actor_line:
         pair["log"].append({"who": an, "text": actor_line, "t": stamp})
@@ -1063,8 +1323,10 @@ def chat(req):
         except Exception as e:
             core.log_error("summary failed: %r" % (e,))
             pair["log"] = pair["log"][-limit:]
-    put_pair(save_id, a, b, pair)
-    out.update({"ok": True, "provider": used, "actor_line": actor_line})
+    try:
+        put_pair(save_id, a, b, pair)
+    except Exception as e:
+        core.log_error("conversation not remembered: %r" % (e,))
     return out
 
 
