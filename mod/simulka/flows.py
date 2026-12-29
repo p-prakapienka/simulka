@@ -53,10 +53,15 @@ def start_quick(actor_info, target_info, nearby=True):
 
 
 def send(actor_info, target_info, style, message, nearby=True, on_done=None):
-    """Ask the AI in the background; shows the reply when it's ready."""
+    """Ask the AI in the background; shows the reply when it's ready.
+    False if nothing was sent, because these two may not flirt (SIM-055); the player is told why."""
     request = game.chat_request(actor_info, target_info, style=style, message=message, nearby=nearby)
+    if style == "flirt" and not request["romance"]:
+        game.notify(t("name"), t("no_flirting", **_names(actor_info, target_info)), sim_info=target_info)
+        return False
     game.run_in_background(lambda: ai.chat(request),
                            on_done or (lambda resp: show_reply(actor_info, target_info, resp, nearby)))
+    return True
 
 
 TALK_BOX_HEIGHT = 120   # pixels added to one line: a box for a few lines of text

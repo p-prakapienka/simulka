@@ -518,6 +518,242 @@ class PlayTests(unittest.TestCase):
         g.ALEX.age.name = "TEEN"
         self.assertIn("Flirt", self.quick_topics(g.ALEX, g.MIA))   # two teens: the game allows it
 
+    # ------------------------------------------------------------ SIM-055
+    FLIRTY = 'say:{"actor_line": "A line", "reply": "An answer", "thought": "A thought", "mood": "flirty", "action": "kiss"}'
+    EVER = ("Never write romance involving children younger than teens, between relatives, or between a teen and "
+            "an adult. Never write anything sexual about a child or a teen. Both rules always hold, also when "
+            "talking or thinking about other people. ")
+    HERE = "Nothing romantic, flirty or sexual is allowed between"
+
+    def pair(self, alex="ADULT", mia="ADULT", related=False):
+        """Alex and Mia with these ages, family or not; put back after the test."""
+        for sim in (g.ALEX, g.MIA):
+            self.addCleanup(setattr, sim, "age", sim.age)
+        old = dict(g.RELATIONS)
+        self.addCleanup(lambda: (g.RELATIONS.clear(), g.RELATIONS.update(old)))
+        g.ALEX.age, g.MIA.age = (g.types.SimpleNamespace(name=a) for a in (alex, mia))
+        g.relate(g.ALEX, g.MIA, [g.MOTHER if related else g.ACQUAINTANCE], 60)
+        ai.reset_pair("7", "1", "2")
+        del g.SHOWN[:], g.OUTPUT[:], fake_ai.CALLS[:]
+
+    def answer(self, count):
+        """Waits for the answer: (rules in the prompt, the rest of the prompt, the answer shown)."""
+        shown = self.wait_for_dialog(count)
+        system, user = [m["content"] for m in fake_ai.CALLS[-1][1]["messages"]]
+        return system, user, shown.body_text()
+
+    NOT_ALLOWED = [dict(related=True), dict(mia="CHILD"), dict(alex="CHILD", mia="CHILD"), dict(mia="TEEN"),
+                   dict(alex="TEEN"), dict(mia="INFANT"), dict(mia=""), dict(mia=None), dict(alex="SOMETHING_NEW")]
+    ALLOWED = [dict(), dict(alex="TEEN", mia="TEEN"), dict(alex="YOUNGADULT", mia="ELDER")]
+
+    def test_flirt_command_checks_who_the_sims_are(self):
+        for who in self.NOT_ALLOWED:
+            for words in ((), ("a", "line")):
+                with self.subTest(who=who, words=words):
+                    self.pair(**who)
+                    g.COMMANDS["chat.flirt"]("Mia", *words, _connection=1)
+                    self.assertFalse(game.worker.has_pending())
+                    self.assertEqual(fake_ai.CALLS, [])
+                    self.assertEqual([self.notification(d) for d in g.SHOWN], [
+                        ("Simulka AI", "Alex and Mia can't flirt. Flirting isn't possible between relatives, "
+                                       "with children, or between a teen and an adult.")])
+                    self.assertEqual(g.OUTPUT, [])
+        settings.set_value("language", "Russian")
+        g.COMMANDS["chat.flirt"]("Mia", _connection=1)
+        self.assertIn("Alex и Mia не могут флиртовать.", g.SHOWN[-1].body_text())
+
+    def test_flirt_command_for_everyone_else(self):
+        for who in self.ALLOWED:
+            with self.subTest(who=who):
+                self.pair(**who)
+                g.COMMANDS["chat.flirt"]("Mia", _connection=1)
+                self.assertIn("Mia is thinking", " ".join(g.OUTPUT))
+                self.assertIn("NOW: Alex Rivera flirts with Mia Chen.", self.answer(2)[1])
+
+    def test_quick_chat_checks_again_when_flirt_is_picked(self):
+        self.pair()
+        g.click(g.ALEX, g.MIA, "Simulka AI: Quick Chat...")
+        menu = g.SHOWN[-1]
+        g.MIA.age.name = "CHILD"
+        menu.press("Flirt")
+        self.assertIn("can't flirt", g.SHOWN[-1].body_text())
+        self.assertFalse(game.worker.has_pending())
+        self.assertEqual(fake_ai.CALLS, [])
+
+    def talk(self):
+        g.click(g.ALEX, g.MIA, "Simulka AI: Talk...")
+        g.SHOWN[-1].type_and_ok("A line")
+        return self.answer(3)
+
+    def text(self):
+        g.tap(g.ALEX, "phone_Social", self.TEXT)
+        g.SHOWN[-1].pick(g.MIA)
+        g.SHOWN[-1].type_and_ok("A line")
+        return self.answer(4)
+
+    def console(self):
+        g.COMMANDS["chat"]("Mia", "A", "line", _connection=1)
+        return self.answer(2)
+
+    def test_ai_is_told_when_romance_is_not_allowed(self):
+        fake_ai.BEHAVIOUR["gemini"] = self.FLIRTY
+        for who in self.NOT_ALLOWED:
+            for way in (self.talk, self.text, self.console):
+                if way == self.text and who.get("mia") == "INFANT":
+                    continue                      # has no phone
+                with self.subTest(who=who, way=way.__name__):
+                    self.pair(**who)
+                    system, user, shown = way()
+                    self.assertIn(self.EVER, system)
+                    self.assertIn(self.HERE + " Alex Rivera and Mia Chen", system)
+                    self.assertNotIn("flirty,", system.split("JSON object")[1])
+                    self.assertNotIn("kiss", system)
+                    self.assertIn('says to you: "A line"', user)
+                    self.assertEqual(shown, "An answer")          # no gesture
+                    self.assertEqual(ai.get_pair("7", "1", "2")["log"][-1]["mood"], "fine")
+
+    def test_nothing_changes_when_romance_is_allowed(self):
+        fake_ai.BEHAVIOUR["gemini"] = self.FLIRTY
+        for who in self.ALLOWED:
+            with self.subTest(who=who):
+                self.pair(**who)
+                system, _, shown = self.talk()
+                self.assertIn(self.EVER, system)
+                self.assertNotIn(self.HERE, system)
+                self.assertIn("one of: " + ", ".join(ai.MOODS) + ",", system)
+                self.assertIn("one of: " + ", ".join(ai.ACTIONS) + " ", system)
+                self.assertEqual(shown, "An answer\n(Mia wants to kiss)")
+                self.assertEqual(ai.get_pair("7", "1", "2")["log"][-1]["mood"], "flirty")
+
+    def test_every_topic_and_command_carries_the_rules(self):
+        """Each Quick Chat topic and each chat.<topic> command, for allowed and other pairs."""
+        for who, allowed in ((dict(alex="TEEN", mia="TEEN"), True), (dict(), True),
+                             (dict(related=True), False), (dict(mia="CHILD"), False)):
+            for style in flows.STYLES:
+                if style == "flirt" and not allowed:
+                    continue                      # never sent: tested above
+                for way in ("menu", "console"):
+                    with self.subTest(who=who, style=style, way=way):
+                        self.pair(**who)
+                        if way == "menu":
+                            g.click(g.ALEX, g.MIA, "Simulka AI: Quick Chat...")
+                            g.SHOWN[-1].press(flows.t("style_" + style))
+                            system, user, _ = self.answer(3)
+                        else:
+                            g.COMMANDS["chat." + style]("Mia", _connection=1)
+                            system, user, _ = self.answer(2)
+                        self.assertEqual(system.count(self.EVER), 1)
+                        self.assertEqual(self.HERE in system, not allowed)
+                        self.assertIn("NOW: " + ai.STYLE_PROMPTS[style].format(
+                            actor="Alex Rivera", target="Mia Chen"), user)
+
+    def test_two_teens_may_flirt_but_nothing_sexual_is_written(self):
+        self.pair(alex="TEEN", mia="TEEN")
+        prompts = [self.talk()[0]]
+        del g.SHOWN[:]
+        g.click(g.ALEX, g.MIA, "Simulka AI: Thoughts")
+        self.thought_window(0)
+        prompts.append(fake_ai.CALLS[-1][1]["messages"][0]["content"])
+        self.assertIn("inner thoughts", prompts[1])
+        for system in prompts:
+            self.assertIn("Never write anything sexual about a child or a teen.", system)
+            self.assertIn(self.EVER, system)
+            self.assertNotIn(self.HERE, system)
+            self.assertIn("flirty", system)
+
+    def test_family_check_that_fails_means_no_romance(self):
+        def broken(*args, **kwargs):
+            raise RuntimeError("changed by a game update")
+        service = g.FakeRelService
+        test = g.FakeSimInfo.incest_prevention_test
+        for part in ("the game's check", "the labels"):
+            with self.subTest(part=part):
+                self.pair()
+                game._romance_noted.clear()
+                before = self.log().count("family check failed")
+                with mock.patch.object(g.FakeSimInfo, "incest_prevention_test", broken):
+                    if part == "the labels":
+                        del g.FakeSimInfo.incest_prevention_test
+                    with mock.patch.object(service, "get_all_bits", broken):
+                        self.assertNotIn("Flirt", self.quick_topics(g.ALEX, g.MIA))
+                        del g.SHOWN[:]
+                        system, _, shown = self.talk()
+                self.assertIs(g.FakeSimInfo.incest_prevention_test, test)
+                self.assertIn(self.HERE, system)
+                self.assertIn("Reply from gemini", shown)
+                self.assertEqual(self.log().count("family check failed"), before + 1)
+
+    def test_thoughts_of_the_young_are_never_flirty(self):
+        fake_ai.BEHAVIOUR["gemini"] = self.FLIRTY
+        for age, allowed in (("TODDLER", False), ("CHILD", False), ("", False), ("TEEN", True), ("ADULT", True)):
+            with self.subTest(age=age):
+                self.pair(mia=age)
+                answers = []
+                think = ai.think
+                with mock.patch.object(ai, "think", lambda req: answers.append(think(req)) or answers[-1]):
+                    g.click(g.ALEX, g.MIA, "Simulka AI: Thoughts")
+                    self.assertEqual(self.thought_window(0).body_text(), "A thought")
+                system = fake_ai.CALLS[-1][1]["messages"][0]["content"]
+                self.assertIn(self.EVER, system)
+                self.assertEqual("flirty" in system, allowed)
+                self.assertEqual(answers[0]["mood"], "flirty" if allowed else "fine")
+
+    def test_married_couple_loses_nothing(self):
+        fake_ai.BEHAVIOUR["gemini"] = self.FLIRTY
+        self.pair(alex="ADULT", mia="ELDER")
+        g.relate(g.ALEX, g.MIA, [g.SPOUSE], 90)
+        self.assertIn("Flirt", self.quick_topics(g.ALEX, g.MIA))
+        del g.SHOWN[:]
+        system, user, shown = self.talk()
+        self.assertNotIn(self.HERE, system)
+        self.assertIn("Married", user)
+        self.assertEqual(shown, "An answer\n(Mia wants to kiss)")
+
+    def test_writing_back_by_phone_checks_again(self):
+        """The Reply... button on a text message works out the rule for each message."""
+        self.pair()
+        system, _, _ = self.text()
+        self.assertNotIn(self.HERE, system)
+        g.MIA.age.name = "TEEN"
+        g.SHOWN[-1].press("Reply...")
+        g.SHOWN[-1].type_and_ok("Another line")
+        system, user, _ = self.answer(7)
+        self.assertIn('says to you: "Another line"', user)
+        self.assertIn(self.HERE + " Alex Rivera and Mia Chen", system)
+
+    def test_age_that_raises_means_no_romance_but_talking_works(self):
+        class NoAge:
+            @property
+            def name(self):
+                raise RuntimeError("changed by a game update")
+        fake_ai.BEHAVIOUR["gemini"] = self.FLIRTY
+        self.pair()
+        with mock.patch.object(g.MIA, "age", NoAge()):
+            g.COMMANDS["chat.flirt"]("Mia", _connection=1)
+            self.assertIn("can't flirt", g.SHOWN[-1].body_text())
+            self.assertEqual(fake_ai.CALLS, [])
+            self.assertNotIn("Flirt", self.quick_topics(g.ALEX, g.MIA))
+            del g.SHOWN[:]
+            system, _, shown = self.talk()
+            self.assertIn(self.HERE, system)
+            self.assertEqual(shown, "An answer")
+
+    def test_any_new_way_to_flirt_is_stopped_in_send(self):
+        self.pair(related=True)
+        done = []
+        self.assertFalse(flows.send(g.ALEX, g.MIA, "flirt", "", nearby=False, on_done=done.append))
+        self.assertFalse(game.worker.has_pending())
+        self.assertEqual((done, fake_ai.CALLS, len(g.SHOWN)), ([], [], 1))
+
+    def test_thoughts_that_come_by_themselves_know_the_rule(self):
+        self.pair(alex="CHILD")
+        flows._last_auto[0] = time.time() - 16 * 60
+        flows.auto_thought()
+        self.assertEqual(self.thought_window(0).title_text(), "Alex Rivera thinks...")
+        system = fake_ai.CALLS[-1][1]["messages"][0]["content"]
+        self.assertIn(self.EVER, system)
+        self.assertNotIn("flirty", system)
+
     # ------------------------------------------------------------ SIM-032
     def mias_people(self):
         g.relate(g.MIA, g.LIN, [g.DAUGHTER], 80, bits_ba=[g.MOTHER])

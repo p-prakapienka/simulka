@@ -198,7 +198,7 @@ def relationship(a_info, b_info):
 
 # ----------------------------------------------------------------- family and relationships
 
-YOUNG_AGES = ("BABY", "INFANT", "TODDLER", "CHILD")
+ROMANCE_AGES = ("TEEN", "YOUNGADULT", "ADULT", "ELDER")   # any other age, or one that can't be read: no romance
 MAX_CONNECTIONS = 8   # family members and other important people shown per Sim
 
 
@@ -234,26 +234,45 @@ def _is_romantic_bit(bit):
 
 
 def are_relatives(a_info, b_info):
-    """SIM-033: the game's own rule for 'these two can't be romantic because they are family'."""
+    """SIM-033: the game's own rule for 'these two can't be romantic because they are family'.
+    Raises if it can't be found out; can_flirt then says no."""
     test = getattr(a_info, "incest_prevention_test", None)
     if test is not None:
-        try:
-            return not test(b_info)
-        except Exception as e:
-            core.log_error("family check failed: %r" % (e,))
+        return not test(b_info)
     import services
-    service = _try(lambda: services.relationship_service())
-    return service is not None and any(_is_family_bit(b) for b in _all_bits(service, a_info.sim_id, b_info.sim_id))
+    bits = services.relationship_service().get_all_bits(a_info.sim_id, target_sim_id=b_info.sim_id)
+    return any(_is_family_bit(b) for b in bits if b is not None)
+
+
+_romance_noted = set()   # problems already in errors.log, so each is logged once
+
+
+def _note_romance_problem(text):
+    if text not in _romance_noted:
+        _romance_noted.add(text)
+        core.log_error(text)
+
+
+def old_enough_for_romance(sim_info):
+    age = _age(sim_info)
+    if not age:
+        _note_romance_problem("a Sim's age can't be read: no romance for them")
+    return age in ROMANCE_AGES
 
 
 def can_flirt(a_info, b_info):
-    """No flirting with relatives, with children, or between a teen and an adult."""
-    ages = (_age(a_info), _age(b_info))
-    if any(a in YOUNG_AGES for a in ages):
+    """No flirting with relatives, with children, or between a teen and an adult.
+    Also no if that can't be found out. Never raises."""
+    try:
+        if not (old_enough_for_romance(a_info) and old_enough_for_romance(b_info)):
+            return False
+        ages = (_age(a_info), _age(b_info))
+        if "TEEN" in ages and ages[0] != ages[1]:
+            return False
+        return not are_relatives(a_info, b_info)
+    except Exception as e:
+        _note_romance_problem("family check failed, so no romance: %r" % (e,))
         return False
-    if "TEEN" in ages and ages[0] != ages[1]:
-        return False
-    return not are_relatives(a_info, b_info)
 
 
 def connections(sim_info, exclude_id=None):
@@ -475,12 +494,13 @@ def chat_request(actor_info, target_info, style="talk", message="", nearby=True)
     ctx["nearby"] = nearby
     return {"style": style, "message": message, "save_id": save_id(),
             "actor": describe(actor_info, target_info.sim_id), "target": describe(target_info, actor_info.sim_id),
-            "context": ctx}
+            "context": ctx, "romance": can_flirt(actor_info, target_info)}
 
 
 def thought_request(sim_info):
     """SIM-019: what the AI needs to write a Sim's thought."""
-    return {"save_id": save_id(), "sim": describe(sim_info), "context": setting()}
+    return {"save_id": save_id(), "sim": describe(sim_info), "context": setting(),
+            "romance": old_enough_for_romance(sim_info)}
 
 
 NO_THOUGHTS_AGES = ("BABY", "INFANT")

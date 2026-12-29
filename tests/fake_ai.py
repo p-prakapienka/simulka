@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 # "503" (always overloaded), "503main" (only the default Gemini model is overloaded),
 # "429:<model>" (that model is over its per-minute limit), "403" (blocked from here),
 # "402:<model>" (GigaChat: that model's free allowance is used up), "blacklist" (GigaChat's filter),
-# "slow" (answers after a moment). GigaChat's login is the path "gigalogin".
+# "say:<text>" (answers exactly that), "slow" (answers after a moment). GigaChat's login is the path "gigalogin".
 MAIN_MODEL = "gemini-3.1-flash-lite"
 MODELS = ["models/gemini-3.1-flash-lite", "models/gemini-2.5-flash", "models/gemini-3.5-flash-preview",
           "models/gemini-2.5-flash-preview-tts", "models/gemini-2.5-flash-image", "models/gemini-flash-latest",
@@ -78,7 +78,9 @@ class FakeAI(BaseHTTPRequestHandler):
             return self._send(200, self._empty(EMPTY[name].pop(0)))
         user = body["messages"][-1]["content"]
         system = body["messages"][0]["content"] if len(body["messages"]) > 1 else ""
-        if "inner thoughts" in system and mode not in ("plain",):
+        if mode.startswith("say:"):
+            content = mode[4:]
+        elif "inner thoughts" in system and mode not in ("plain",):
             content = json.dumps({"thought": "Thought from %s: I should call Mom." % name, "mood": "sad"})
         elif "Summarize" in user:
             content = "They are old friends who joke a lot."

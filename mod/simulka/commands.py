@@ -58,8 +58,8 @@ def start_chat(args, style, connection):
         if style == "talk" and not message:
             flows.start_talk(actor, target["sim_info"], nearby=target["nearby"])
             return
-        output("Simulka AI: %s is thinking..." % target["first"])
-        flows.send(actor, target["sim_info"], style, message, nearby=target["nearby"])
+        if flows.send(actor, target["sim_info"], style, message, nearby=target["nearby"]):
+            output("Simulka AI: %s is thinking..." % target["first"])
     except Exception as e:
         core.log_error("chat command failed: %r" % (e,))
         output("Simulka AI error: %r" % (e,))

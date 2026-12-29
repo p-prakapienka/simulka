@@ -43,6 +43,8 @@ EN = {
     "style_interests": "Discuss interests",
     "style_hobbies": "Ask about hobbies",
     "style_dreams": "Ask what they dream about",
+    "no_flirting": ("{actor} and {target} can't flirt. Flirting isn't possible between relatives, "
+                    "with children, or between a teen and an adult."),
 
     "memory_title": "Memory & Notes",
     "memory_text": "What {actor} and {target} remember about each other.",
@@ -221,6 +223,8 @@ RU = {
     "style_interests": "Обсудить интересы",
     "style_hobbies": "Спросить про хобби",
     "style_dreams": "Спросить, о чём мечтает",
+    "no_flirting": ("{actor} и {target} не могут флиртовать. Флирт невозможен между родственниками, "
+                    "с детьми, а также между подростком и взрослым."),
 
     "memory_title": "Память и заметки",
     "memory_text": "Что {actor} и {target} помнят друг о друге.",
