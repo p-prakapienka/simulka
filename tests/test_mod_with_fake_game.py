@@ -8,6 +8,7 @@ import gc
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -30,6 +31,44 @@ import simulka  # noqa: E402,F401  (runs the mod's __init__ like the game does)
 from simulka import ai, core, flows, game, interactions, settings  # noqa: E402
 
 core.set_mod_dir(MOD_DIR)
+
+
+class SlowAI(object):
+    """Stands in for ai.call_provider: a request waits until the test answers it."""
+
+    def __init__(self):
+        self.changed, self.requests, self.closed = threading.Condition(), [], False
+
+    def __call__(self, prov, messages, *args, **kwargs):
+        request = {"text": messages[-1]["content"].rpartition("\nNOW")[2]}
+        with self.changed:
+            self.requests.append(request)
+            self.changed.notify_all()
+            self.changed.wait_for(lambda: "answer" in request or self.closed, 20)
+        answer = request.get("answer", ai.ProviderError("no answer in this test"))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def asked(self, part):
+        return len([r for r in self.requests if part in r["text"]])
+
+    def wait_for(self, part):
+        with self.changed:
+            assert self.changed.wait_for(lambda: self.asked(part), 5), "nobody asked %s" % part
+
+    def answer(self, part, answer):
+        self.wait_for(part)
+        with self.changed:
+            for r in self.requests:
+                if part in r["text"]:
+                    r["answer"] = answer
+            self.changed.notify_all()
+
+    def close(self):
+        with self.changed:
+            self.closed = True
+            self.changed.notify_all()
 
 
 class PlayTests(unittest.TestCase):
@@ -1718,6 +1757,297 @@ class PlayTests(unittest.TestCase):
         hook = PersistenceService.save_game_gen
         self.assertTrue(hook._simulka)
         self.assertFalse(getattr(hook.__wrapped__, "_simulka", False))
+
+    # ------------------------------------------------------------ SIM-047: several answers at once
+    def tell(self, text, actor=g.ALEX, target=g.MIA):
+        g.click(actor, target, "Simulka AI: Talk...")
+        g.SHOWN[-1].type_and_ok(text)
+
+    def memory_menu(self, option):
+        """What the player is told after this option of Memory & Notes on Mia."""
+        g.click(g.ALEX, g.MIA, "Simulka AI: Memory & Notes...")
+        g.SHOWN[-1].press(option)
+        if option == "Forget the whole conversation":
+            g.SHOWN[-1].ok()
+        return g.SHOWN[-1].body_text()
+
+    def forget(self):
+        return self.memory_menu("Forget the whole conversation")
+
+    def said(self, save=None):
+        return [line["text"] for line in ai.get_pair(save or game.save_id(), "1", "2")["log"]]
+
+    def talked(self, *texts):
+        """These were said and answered before."""
+        pair, now = ai.get_pair(game.save_id(), "1", "2"), time.time()
+        for text in texts:
+            pair["log"] += [{"who": "Alex Rivera", "text": text, "t": now},
+                            {"who": "Mia Chen", "text": "re: " + text, "t": now}]
+        ai.put_pair(game.save_id(), "1", "2", pair)
+
+    def slow_ai(self):
+        """Every request waits until the test answers it."""
+        with open(settings.path(), "w", encoding="utf-8") as fh:
+            fh.write(fake_ai.settings_text(self.port, groq="", ollama="no", extra="memory_lines = 12\n"))
+        slow = SlowAI()
+        patch = mock.patch.object(ai, "call_provider", slow)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(slow.close)
+        return slow
+
+    def test_messages_sent_before_the_answers_are_all_remembered(self):
+        orders = [(0, 1, 2, 3, 4), (4, 3, 2, 1, 0), (2, 0, 4, 1, 3)]
+        for order in orders:
+            with self.subTest(order=order):
+                self.fresh_memory()
+                self.talked("before")
+                slow = self.slow_ai()
+                self.tell("one")
+                self.tell("two", g.MIA, g.ALEX)                # the other way round
+                g.COMMANDS["chat"]("Mia", "three", _connection=1)
+                flows.start_text(g.ALEX, g.MIA)                # the phone
+                g.SHOWN[-1].type_and_ok("four")
+                g.click(g.ALEX, g.MIA, "Simulka AI: Quick Chat...")
+                g.SHOWN[-1].press("Tell a joke")
+                parts = ['"one"', '"two"', '"three"', '"four"', "tells Mia Chen a joke"]
+                for n in order:
+                    slow.answer(parts[n], '{"actor_line": "a joke", "reply": "answer %d"}' % n)
+                    end = time.time() + 5
+                    while "answer %d" % n not in self.said() and time.time() < end:
+                        time.sleep(0.005)
+                game.worker.wait_all()
+                words = ["one", "two", "three", "four", "a joke"]
+                self.assertEqual(self.said(), ["before", "re: before"] +
+                                 [x for n in order for x in (words[n], "answer %d" % n)])
+
+    def test_undo_and_forget_while_an_answer_is_on_its_way(self):
+        for option, left in (("Undo the last exchange", ["first", "re: first"]),
+                             ("Forget the whole conversation", [])):
+            with self.subTest(option=option):
+                self.fresh_memory()
+                self.talked("first", "second")
+                slow = self.slow_ai()
+                self.tell("third")
+                slow.wait_for('"third"')
+                self.assertTrue(ai._lock.acquire(timeout=1))   # the game doesn't wait for the AI
+                ai._lock.release()
+                self.memory_menu(option)
+                slow.answer('"third"', '{"reply": "answer"}')
+                game.worker.wait_all()
+                self.assertEqual(self.said(), left + ["third", "answer"])
+
+    def test_changes_while_the_summary_is_made(self):
+        def undo_much():
+            for _ in range(7):
+                self.memory_menu("Undo the last exchange")
+        old = [x for n in range(6) for x in ("line %d" % n, "re: line %d" % n)]
+        last = ["last", "answer"]
+        more = ["more", "more answer"]
+        for change, summary, left in (
+                (lambda: None, "SUMMARY", (old + last)[-10:]),
+                (lambda: self.memory_menu("Undo the last exchange"), "SUMMARY", old[4:]),
+                (undo_much, "", []),
+                (self.forget, "", [])):
+            for failed in (False, True):
+                with self.subTest(left=left, failed=failed):
+                    self.fresh_memory()
+                    self.talked(*["line %d" % n for n in range(6)])
+                    slow = self.slow_ai()
+                    self.tell("last")
+                    slow.answer('"last"', '{"reply": "answer"}')
+                    slow.wait_for("Summarize")
+                    self.assertTrue(ai._lock.acquire(timeout=1))
+                    ai._lock.release()
+                    self.assertEqual(self.said(), old + last)  # remembered already
+                    change()
+                    self.tell("more")
+                    slow.answer('"more"', '{"reply": "more answer"}')
+                    end = time.time() + 5
+                    while "more answer" not in self.said() and time.time() < end:
+                        time.sleep(0.005)
+                    slow.answer("Summarize", ai.ProviderError("no") if failed else "SUMMARY")
+                    game.worker.wait_all()
+                    pair = ai.get_pair("7", "1", "2")
+                    if failed and summary:                     # as before: only the oldest lines over the limit go
+                        summary, left = "", old[2:] + (last if left[-1] == "answer" else [])
+                    self.assertEqual((pair["summary"], self.said()), (summary, left + more))
+                    self.assertEqual(slow.asked("Summarize"), 1)
+
+    # ------------------------------------------------------------ SIM-048: forgotten stays forgotten
+    def test_forgotten_only_memory_stays_forgotten(self):
+        """Another save of the same game still has it. New game, "Save As", autosave, travel, moving house."""
+        for start in (0, 31):
+            with self.subTest(start=start):
+                self.fresh_memory()
+                self.play(start)
+                self.talked("secret")
+                g.save_game(31, auto_save_slot=90)
+                g.save_game(40)                                # an older save, not touched any more
+                g.save_game(31)
+                self.assertEqual(self.forget(), "Memory cleared.")
+                self.assertEqual(self.forget(), "There was nothing to forget.")
+                self.assertEqual(self.said(), [])
+                self.restart()
+                self.play(31)
+                self.assertEqual(self.said(), [])
+                self.assertEqual(self.said("90"), ["secret", "re: secret"])   # not saved over yet
+                g.save_game(31, auto_save_slot=90)
+                g.save_game(0)                                 # travel, then a new house
+                g.load_zone()
+                self.play(0, household=99)
+                self.assertEqual(self.said(), [])
+                g.save_game(32)
+                for slot in (31, 32, 90):
+                    self.restart()
+                    self.play(slot, household=99)
+                    self.assertEqual(self.said(), [], slot)
+                    self.assertEqual(ai.recent_talks(str(slot), "2"), [])
+                self.restart()
+                self.play(40)
+                self.assertEqual(self.said(), ["secret", "re: secret"])
+
+    def test_forgotten_in_a_new_game_that_was_never_saved(self):
+        self.fresh_memory()
+        self.play(0)
+        self.talked("secret")
+        self.forget()
+        g.save_game(31, auto_save_slot=90)
+        for slot in (31, 90):
+            self.restart()
+            self.play(slot)
+            self.assertEqual(self.said(), [])
+
+    def test_late_copy_after_forget(self):
+        """The slot still waits for its memory: Forget counts for what comes later too."""
+        self.fresh_memory()
+        self.play(31)
+        self.talked("secret")
+        with Held(os.path.join("save_31", "pair_1_2.json")):
+            g.save_game(32)
+            self.assertEqual(self.forget(), "Memory cleared.")
+            self.talked("after")
+        self.assertEqual(self.said(), ["after", "re: after"])
+        self.assertFalse(ai.is_incomplete("32"))
+        self.restart()
+        self.play(31)
+        self.assertEqual(self.said(), ["secret", "re: secret"])
+
+    def test_forget_in_a_slot_that_another_one_still_has_to_copy(self):
+        """The autosave was made before the Forget, so it keeps the conversation."""
+        self.fresh_memory()
+        self.play(31)
+        self.note("a note")
+        self.talked("secret")
+        with Held(os.path.join("save_31", "notes.json")):
+            g.save_game(31, auto_save_slot=90)
+            self.assertEqual(self.forget(), "Memory cleared.")
+            self.assertEqual(self.said(), [])
+        self.assertIn("- a note", self.notes())
+        self.assertEqual(self.said(), [])
+        self.assertEqual(self.said("90"), ["secret", "re: secret"])
+        self.assertFalse([n for n in os.listdir(self.folder("")) if "." in n and n != "recover.json"])
+
+    def test_forget_while_the_file_is_held(self):
+        from simulka import texts
+        for language, told in (("English", "Nothing is lost"), ("Russian", "Ничего не потеряно")):
+            for kind in ("read", "replace"):
+                with self.subTest(language=language, kind=kind):
+                    self.fresh_memory()
+                    self.talked("secret")
+                    settings.set_value("language", language)
+                    g.click(g.ALEX, g.MIA, texts.t("menu_memory"))
+                    g.SHOWN[-1].press(texts.t("forget"))
+                    with Held("pair_1_2.json", kinds=(kind,)):
+                        g.SHOWN[-1].ok()
+                    self.assertIn(told, g.SHOWN[-1].body_text())
+                    self.assertEqual(self.said(), ["secret", "re: secret"])
+
+    def test_many_answers_and_summaries_at_once(self):
+        """Real threads: every line is in the memory once, in the summary or in the log."""
+        import json
+        import re
+        with open(settings.path(), "w", encoding="utf-8") as fh:
+            fh.write(fake_ai.settings_text(self.port, groq="", ollama="no", extra="memory_lines = 12\n"))
+
+        def words(text):
+            return re.findall(r"\b[mr]\d+\b", text)
+
+        def answer(prov, messages, *args, **kwargs):
+            text = messages[-1]["content"]
+            time.sleep(0.002)
+            if "Earlier summary:" in text:
+                return "They said " + " ".join(words(text.split("Earlier summary:")[1]))
+            return json.dumps({"reply": "r" + re.search(r'NOW .*"m(\d+)"', text).group(1)})
+        with mock.patch.object(ai, "call_provider", answer):
+            for _ in range(3):
+                self.fresh_memory()
+                for n in range(30):
+                    self.tell("m%d" % n, *((g.ALEX, g.MIA) if n % 2 else (g.MIA, g.ALEX)))
+                game.worker.wait_all()
+                pair = ai.get_pair("7", "1", "2")
+                self.assertTrue(pair["summary"])
+                self.assertEqual(sorted(words(pair["summary"]) + self.said()),
+                                 sorted(who + str(n) for n in range(30) for who in "mr"))
+
+    def test_forget_cut_short_by_a_crash(self):
+        """The game stops at any file step of Forget: the conversation is whole or gone, the rest is still there."""
+        class Crash(BaseException):
+            pass
+        for scene in ("usual", "another slot still copies it", "still waiting for its copy"):
+            for step in range(20):
+                with self.subTest(scene=scene, step=step):
+                    self.fresh_memory()
+                    self.play(31)
+                    self.note("a note")
+                    self.talked("secret")
+                    ai.put_pair("31", "1", "3", {"summary": "Bella", "log": []})
+                    slot = "31"
+                    if scene != "usual":
+                        with Held(os.path.join("save_31", "notes.json")):
+                            g.save_game(32)
+                        slot = "32" if scene.startswith("still") else "31"
+                    real, count = {k: getattr(os, k) for k in ("replace", "rename", "remove")}, []
+
+                    def crashing(name):
+                        def run(*args, **kwargs):
+                            count.append(name)
+                            if len(count) > step:
+                                raise Crash()
+                            return real[name](*args, **kwargs)
+                        return run
+                    crashed = False
+                    with mock.patch.multiple(os, **{k: crashing(k) for k in real}):
+                        try:
+                            self.assertTrue(ai.reset_pair(slot, "1", "2"))
+                        except Crash:
+                            crashed = True
+                    self.restart()
+                    self.play(int(slot))
+                    self.assertIn("- a note", self.notes())
+                    self.assertEqual(ai.get_pair(slot, "1", "3")["summary"], "Bella")
+                    self.assertIn(self.said(), [["secret", "re: secret"]] if crashed else [[]])
+                if not crashed:
+                    break
+            self.assertFalse(crashed)
+
+    def test_old_folder_that_comes_back_after_a_forget(self):
+        """It couldn't be read before: only what wasn't forgotten comes back."""
+        self.fresh_memory()
+        old = {"summary": "They met.", "log": [{"who": "Alex Rivera", "text": "old", "t": 100}]}
+        ai.put_pair("31_replaced", "1", "2", old)
+        ai.put_pair("31_replaced", "1", "3", old)
+        ai.add_note("31_replaced", "2", "pushed aside")
+        self.play(31)
+        with Held("save_31_replaced"):
+            self.talked("secret")
+            self.assertEqual(self.forget(), "Memory cleared.")
+            self.talked("after")
+        self.restart()
+        self.assertIn("- pushed aside", self.notes())
+        self.assertEqual(self.said(), ["after", "re: after"])
+        self.assertFalse(ai.get_pair("31", "1", "2")["summary"])
+        self.assertEqual(ai.get_pair("31", "1", "3"), old)
 
     # ------------------------------------------------------------ console backup
     def test_console_backup(self):
