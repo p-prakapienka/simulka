@@ -23,6 +23,8 @@ EN = {
     "contacts_title": "Text Message",
     "contacts_text": "Who does {name} want to text?",
     "no_contacts": "{name} doesn't know anyone to text yet. Meet some Sims first.",
+    "talk_not_here": "{name} isn't here right now, so this conversation can't go on. "
+                     "You can talk again when both Sims are in the same place.",
     "text_title": "Text message: {actor} to {target}",
     "text_prompt": "What does {actor} write to {target}?",
     "text_send": "Send",
@@ -203,6 +205,8 @@ RU = {
     "contacts_title": "СМС",
     "contacts_text": "Кому написать? Отправитель: {name}",
     "no_contacts": "{name}: в контактах пока никого нет. Сначала познакомьтесь с другими симами.",
+    "talk_not_here": "{name} сейчас не здесь, поэтому продолжить разговор не получится. "
+                     "Поговорить снова можно, когда оба сима будут в одном месте.",
     "text_title": "СМС: {actor} — {target}",
     "text_prompt": "Что напишет {actor}? Получатель: {target}",
     "text_send": "Отправить",

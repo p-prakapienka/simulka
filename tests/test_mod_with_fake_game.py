@@ -985,6 +985,8 @@ class PlayTests(unittest.TestCase):
         self.assertEqual(answered.body_text(), "Reply from gemini\n(Mia wants to laugh)")
         self.assertIs(said.icon[1], g.ALEX.get_sim_instance())      # each with the speaker's portrait
         self.assertIs(answered.icon[1], g.MIA.get_sim_instance())
+        self.assertNotEqual(g.MIA.household_id, g.HOUSEHOLD[0])
+        self.assertIs(answered.owner, g.ALEX)      # the message with the button belongs to the player's Sim
         self.assertEqual(self.bubbles("Alex") + self.bubbles("Mia"),
                          ["[SIMULKA:S#A64CC8@7]Hey, want to paint?", "[SIMULKA:S#A64CC8@7]Reply from gemini"])
         prompt = fake_ai.CALLS[-1][1]["messages"][1]["content"]
@@ -999,6 +1001,250 @@ class PlayTests(unittest.TestCase):
         self.wait_for_dialog(6)
         self.assertIn("Hey, want to paint?", fake_ai.CALLS[-1][1]["messages"][1]["content"])  # memory
         self.assertIsNone(game._alarm[0])  # the answer timer stops when idle
+
+    # SIM-058: the Reply button on a spoken answer
+    def spoken(self, answer="Hi", nearby=True):
+        flows.show_reply(g.ALEX, g.MIA, {"ok": True, "actor_line": "Hello", "reply": answer}, nearby)
+        return g.SHOWN[-1]
+
+    def assert_talk_box(self, actor="Alex", target="Mia"):
+        box = g.SHOWN[-1]
+        self.assertEqual((box.title_text(), box.body_text()),
+                         ("%s to %s" % (actor, target), "What does %s say to %s?" % (actor, target)))
+        return box
+
+    def test_reply_button_goes_on_talking(self):
+        game._bubble_movie[0] = True
+        g.click(g.ALEX, g.MIA, "Simulka AI: Talk...")
+        g.SHOWN[-1].type_and_ok("First line")
+        for n, line in enumerate(["Second line", "Third line"], 1):
+            self.wait_for_dialog(3 * n)
+            said, answer = g.SHOWN[-2:]
+            self.assertEqual((said.button_labels(), int(said.expand_behavior)), ([], 0))
+            self.assertEqual((answer.button_labels(), int(answer.expand_behavior)), (["Reply..."], 1))
+            self.assertEqual(answer.title_text(), "Mia Chen")
+            answer.press("Reply...")
+            self.assert_talk_box().type_and_ok(line)
+        self.wait_for_dialog(9)
+        self.assertEqual(len(g.SHOWN), 9)
+        self.assertEqual(g.SHOWN[-1].button_labels(), ["Reply..."])
+        for name, line in (("Alex", "Third line"), ("Mia", "Reply from gemini")):
+            self.assertIn(line, self.bubbles(name)[-1])
+        prompt = fake_ai.CALLS[-1][1]["messages"][1]["content"]
+        self.assertIn("Second line", prompt)
+        self.assertNotIn("by phone", prompt)
+
+    def test_reply_button_after_quick_chat_in_russian(self):
+        settings.set_value("language", "Russian")
+        g.click(g.ALEX, g.MIA, "Симулька AI: Быстрый разговор...")
+        g.SHOWN[-1].press("Пошутить")
+        self.wait_for_dialog(3).press("Ответить...")
+        self.assertEqual(g.SHOWN[-1].title_text(), "Alex — Mia")
+        self.assertEqual(g.SHOWN[-1].last_msg.text_input[0].height, 120)
+
+    def test_closing_a_spoken_answer_does_nothing(self):
+        self.spoken().respond(-1)
+        self.assertEqual(len(g.SHOWN), 2)
+
+    def test_answer_still_shows_without_its_button(self):
+        def no_text():
+            raise RuntimeError("new patch")
+        broken = {"the button can't be made": mock.patch.object(g.UiDialogResponse, "__init__", side_effect=no_text),
+                  "the message with it can't be sent": mock.patch.object(
+                      g.UiDialogNotification, "build_msg", autospec=True,
+                      side_effect=lambda d, **kw: no_text() if d._additional_responses else None)}
+        for name, patch in broken.items():
+            with self.subTest(name), patch:
+                del g.SHOWN[:]
+                answer = self.spoken()
+                self.assertEqual([d.body_text() for d in g.SHOWN], ["Hello", "Hi"])
+                self.assertEqual(answer.button_labels(), [])
+
+    def assert_mias_answer(self, answer, portrait=True):
+        """Belongs to the player's Sim, but looks like Mia speaking."""
+        self.assertIs(answer.owner, g.ALEX)
+        self.assertEqual((answer.title_text(), answer.body_text()), ("Mia Chen", "Hi"))
+        self.assertEqual((int(answer.visual_type), int(answer.information_level)), (1, 1))
+        if portrait:
+            self.assertIs(answer.icon[1], g.MIA.get_sim_instance() or g.MIA)
+        else:
+            self.assertIsNone(answer.icon)
+
+    def test_answer_looks_like_the_other_sim_and_belongs_to_the_player(self):
+        for nearby in (True, False):
+            self.assert_mias_answer(self.spoken(nearby=nearby))
+            said = g.SHOWN[-2]
+            self.assertIs(said.owner, g.ALEX)
+            self.assertIs(said.icon[1], g.ALEX.get_sim_instance())
+            self.assertEqual((said.title_text(), said.body_text(), said.button_labels(), int(said.visual_type)),
+                             ("Alex Rivera", "Hello", [], 1))
+
+    def test_answer_keeps_its_look_when_sending_fails_first(self):
+        build = g.UiDialogNotification.build_msg
+
+        def refuse(when):
+            def build_msg(dialog, **kwargs):
+                if when(dialog):
+                    raise RuntimeError("new patch")
+                return build(dialog, **kwargs)
+            return mock.patch.object(g.UiDialogNotification, "build_msg", build_msg)
+        with refuse(lambda d: d._additional_responses):
+            answer = self.spoken()
+        self.assert_mias_answer(answer)
+        self.assertEqual(answer.button_labels(), [])
+        with refuse(lambda d: d.icon is not None):
+            answer = self.spoken()
+        self.assert_mias_answer(answer, portrait=False)
+        self.assertEqual(answer.button_labels(), ["Reply..."])
+
+    def test_answer_when_the_game_refuses_the_extra_arguments(self):
+        real = g._Factory.default
+
+        def default(factory, owner, **kwargs):
+            if "visual_type" in kwargs:
+                raise TypeError("unexpected keyword argument")
+            return real(factory, owner, **kwargs)
+        with mock.patch.object(g._Factory, "default", default):
+            answer = self.spoken()
+        self.assertIs(answer.owner, g.ALEX)
+        self.assertIs(answer.icon[1], g.MIA.get_sim_instance())
+        self.assertEqual((answer.title_text(), answer.button_labels()), ("Mia Chen", ["Reply..."]))
+        answer.press("Reply...")
+        self.assert_talk_box()
+
+    def test_answer_arrives_when_a_sim_is_gone(self):
+        for sim in (g.ALEX, g.MIA):
+            with self.subTest("%s left the lot" % sim.first_name), mock.patch.object(sim, "sim", None):
+                answer = self.spoken()
+                self.assert_mias_answer(answer)
+                self.assertIs(answer.sent_to, g.ALEX)
+        with self.subTest("the player's Sim was removed from the game"), mock.patch.object(g.ALEX, "manager", None):
+            del g.SHOWN[:]
+            answer = self.spoken()
+            self.assertEqual(len(g.SHOWN), 2)
+            self.assert_mias_answer(answer)
+            self.assertIsNone(answer.sent_to)       # the game then sends it without an owner
+
+    def test_quick_chat_and_chat_command_answers_belong_to_the_player(self):
+        g.click(g.ALEX, g.MIA, "Simulka AI: Quick Chat...")
+        g.SHOWN[-1].press("Tell a joke")
+        answers = [self.wait_for_dialog(3)]
+        g.COMMANDS["chat"]("Mia", "Hello", _connection=1)
+        answers.append(self.wait_for_dialog(5))
+        for answer in answers:
+            self.assertEqual((answer.title_text(), int(answer.visual_type)), ("Mia Chen", 1))
+            self.assertIs(answer.owner, g.ALEX)
+            self.assertIs(answer.icon[1], g.MIA.get_sim_instance())
+
+    def test_a_thought_still_belongs_to_the_sim_who_thinks(self):
+        g.click(g.ALEX, g.MIA, "Simulka AI: Thoughts")
+        thought = self.wait_for_dialog(1)
+        self.assertIs(thought.owner, g.MIA)
+        self.assertIs(thought.icon[1], g.MIA.get_sim_instance())
+        self.assertEqual(int(thought.visual_type), 0)
+
+    def test_late_reply_when_a_sim_has_left(self):
+        for sim in (g.MIA, g.ALEX):
+            with self.subTest(sim.first_name):
+                answer = self.spoken()
+                with mock.patch.object(sim, "sim", None):
+                    answer.press("Reply...")
+                self.assertIn("%s isn't here right now" % sim.first_name, g.SHOWN[-1].body_text())
+                self.assertEqual(g.SHOWN[-1].button_labels(), [])
+
+    def test_late_reply_when_another_sim_is_played(self):
+        answer = self.spoken()
+        with mock.patch.object(sys.modules["services"], "active_sim_info", lambda: g.MIA):
+            answer.press("Reply...")
+        self.assert_talk_box()
+
+    def test_late_reply_after_saving_in_another_slot(self):
+        answer = self.spoken()
+        self.assertEqual(g.save_game(33), 0)
+        answer.press("Reply...")
+        self.assert_talk_box()
+
+    def test_late_reply_never_reaches_another_save(self):
+        """Even one with the same Sims (an older copy): the game makes new objects for them."""
+        shown_before = self.spoken()
+        new_alex = g.FakeSimInfo(1, "Alex", "Rivera", [])
+        new_mia = g.FakeSimInfo(2, "Mia", "Chen", [])
+        old_alex, old_mia = g.ALEX, g.MIA
+        with mock.patch.object(g, "ALEX", new_alex), mock.patch.object(g, "MIA", new_mia):
+            g.SAVE_SLOT[0] = 44
+            g.load_zone()
+            count = len(g.SHOWN)
+            shown_before.press("Reply...")              # the game forgot this window
+            self.assertEqual(len(g.SHOWN), count)
+            flows.show_reply(old_alex, old_mia, {"ok": True, "reply": "Late"})   # was on its way while loading
+            g.SHOWN[-1].press("Reply...")
+            self.assertIn("Mia isn't here right now", g.SHOWN[-1].body_text())
+            self.assertEqual(ai.get_pair("44", "1", "2")["log"], [])
+            self.spoken().press("Reply...")
+            self.assert_talk_box()
+
+    def test_reply_after_the_chat_command(self):
+        for name, phone in (("Mia", False), ("Bella", True)):       # Bella isn't on this lot
+            with self.subTest(name):
+                del g.SHOWN[:]
+                g.COMMANDS["chat"](name, "Hello", _connection=1)
+                self.wait_for_dialog(2).press("Reply...")
+                self.assert_talk_box(target=name).type_and_ok("And again")
+                self.wait_for_dialog(5)
+                self.assertEqual("texting each other by phone" in fake_ai.CALLS[-1][1]["messages"][1]["content"], phone)
+                self.assertEqual(g.SHOWN[-1].title_text(), g.SHOWN[1].title_text())   # not "(text message)"
+
+    def test_reply_button_works_once_and_closing_the_box_sends_nothing(self):
+        answer = self.spoken()
+        self.assertTrue(answer.press("Reply..."))
+        self.assert_talk_box().cancel()
+        self.assertFalse(answer.press("Reply..."))       # the message closed with the first click
+        self.assertEqual(len(g.SHOWN), 3)
+        self.assertEqual(fake_ai.CALLS, [])
+
+    def test_only_a_spoken_answer_gets_the_talk_button(self):
+        flows.show_reply(g.ALEX, g.MIA, {"ok": False, "error": "busy"})
+        flows.show_text(g.ALEX, g.MIA, {"ok": False, "error": "busy"})
+        self.assertEqual([d.button_labels() for d in g.SHOWN], [[], []])
+        del g.SHOWN[:]
+        g.click(g.ALEX, g.MIA, "Simulka AI: Thoughts")
+        self.wait_for_dialog(1)
+        g.click(g.ALEX, g.MIA, "Simulka AI: Notes")
+        for d in g.SHOWN:
+            self.assertEqual((d.button_labels(), int(d.expand_behavior)), ([], 0))
+        flows.show_text(g.ALEX, g.MIA, {"ok": True, "reply": "Hey"})
+        g.SHOWN[-1].press("Reply...")
+        self.assertEqual(g.SHOWN[-1].title_text(), "Text message: Alex to Mia")
+
+    def test_late_reply_when_the_other_sim_is_at_work_in_russian(self):
+        settings.set_value("language", "Russian")
+        answer = self.spoken()
+        with mock.patch.object(g.MIA.sim, "hidden_flags", 1):      # still there, but hidden by the game
+            answer.press("Ответить...")
+        self.assertIn("Mia сейчас не здесь", g.SHOWN[-1].body_text())
+
+    def test_late_reply_without_a_key(self):
+        answer = self.spoken()
+        with mock.patch.object(flows, "has_ai", return_value=False):
+            answer.press("Reply...")
+        self.assertEqual(g.SHOWN[-1].title_text(), "Simulka AI needs a free AI")
+
+    def test_late_reply_when_the_game_cannot_say_who_is_in_it(self):
+        answer = self.spoken()
+        with mock.patch.object(sys.modules["services"], "sim_info_manager", lambda: None):
+            answer.press("Reply...")
+        self.assertIn("isn't here right now", g.SHOWN[-1].body_text())
+
+    def test_reply_after_travelling_together(self):
+        """The Sims stay the same objects. The old message is dead, one that came later works."""
+        before = self.spoken()
+        g.save_game(0)
+        g.load_zone()
+        count = len(g.SHOWN)
+        self.assertFalse(before.press("Reply..."))
+        self.assertEqual(len(g.SHOWN), count)
+        self.spoken().press("Reply...")
+        self.assert_talk_box()
 
     def test_russian_reply_is_fully_translated(self):
         settings.set_value("language", "Russian")
@@ -1095,7 +1341,9 @@ class PlayTests(unittest.TestCase):
         box.type_and_ok("01234567-89ab-cdef-0123-456789abcdef")       # the Client ID, a likely mix-up
         self.assertIn("not the Client ID", g.SHOWN[-1].body_text())
         self.assertEqual(settings.load()["gigachat_key"], "")
-        box.type_and_ok("Basic " + fake_ai.GIGA_KEY)
+        g.click(g.ALEX, g.ALEX, "Simulka AI: Settings...")
+        g.SHOWN[-1].press("GigaChat key (Sber; free, for Russia)...")
+        g.SHOWN[-1].type_and_ok("Basic " + fake_ai.GIGA_KEY)
         self.assertEqual(settings.load()["gigachat_key"], fake_ai.GIGA_KEY)
         self.assertIn("GigaChat: works", self.wait_for_dialog(len(g.SHOWN) + 1).body_text())
 

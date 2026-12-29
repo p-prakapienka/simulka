@@ -17,6 +17,7 @@ SHOWN = []      # every dialog/notification shown, in order
 OUTPUT = []     # cheat console lines
 BALLOONS = []   # (first name, AddBalloon message) as the mod sends them
 ALARMS = []
+ZONE = [0]      # goes up with every loading screen
 
 
 def _mod(name, **attrs):
@@ -104,8 +105,13 @@ class UiDialogResponse:
     class UiDialogUiRequest(enum.Enum):
         NO_REQUEST = 0
 
-    def __init__(self, sort_order=0, dialog_response_id=10000, text=None, ui_request=None, **kwargs):
+    # the arguments of the game's own (ui/ui_dialog.py); any other name is a TypeError there too
+    def __init__(self, sort_order=0, dialog_response_id=10000, text=None, subtext=None,
+                 ui_request=UiDialogUiRequest.NO_REQUEST, response_command=None, disabled_text=None,
+                 audio_event_name=None, tutorial_id=None, tooltip_text=None, button_icon=None,
+                 loots_for_response=None, ui_message_name=None, ui_message_tuned_args=None, build_buy_filters=None):
         self.sort_order, self.dialog_response_id, self.text = sort_order, dialog_response_id, text
+        self.ui_request = ui_request
 
 
 class _Factory:
@@ -118,8 +124,9 @@ class _Factory:
 
 class UiDialog:
     def __init__(self, owner, resolver=None, target_sim_id=None, **kwargs):
-        self.owner = owner
+        self._owner = owner.ref() if owner is not None else None   # the game keeps it weakly
         self.response = None
+        self.zone = None    # the loading screen after which it was registered for answers
         self._listeners = []
         self._additional_responses = ()
         self.icon = None
@@ -131,8 +138,15 @@ class UiDialog:
         return _Factory(cls)
 
     @property
+    def owner(self):
+        return self._owner() if self._owner is not None else None
+
+    @property
     def accepted(self):
         return self.response is not None and self.response != ButtonType.DIALOG_RESPONSE_CLOSED
+
+    def has_responses(self):
+        return bool(self._additional_responses)
 
     def set_responses(self, responses):
         self._additional_responses = tuple(responses)
@@ -143,12 +157,27 @@ class UiDialog:
     def show_dialog(self, icon_override=None, **kwargs):
         self.icon = icon_override
         self.build_msg()
+        self._shown()
+
+    def _shown(self):
+        # dialog_show in ui/ui_dialog_service.py: only a window with buttons can be answered
+        if self.has_responses():
+            self.zone = ZONE[0]
         SHOWN.append(self)
 
     def build_msg(self, additional_tokens=(), **kwargs):
+        for factory in [getattr(self, "title", None), self.text] + [r.text for r in self._additional_responses]:
+            if factory is not None:
+                assert isinstance(factory(), (RawText, LocalizedText)), "the game's messages take localized strings"
+        for r in self._additional_responses:   # what a protobuf field accepts
+            assert type(r.dialog_response_id) is int and isinstance(r.ui_request, UiDialogResponse.UiDialogUiRequest)
         return types.SimpleNamespace(text_input=_RepeatedField())
 
     def respond(self, response):
+        # like dialog_respond in ui/ui_dialog_service.py: a window closes with its first answer, and
+        # each loading screen brings a new service that doesn't know the older windows
+        if self.response is not None or self.zone != ZONE[0]:
+            return False
         self.response = response
         for cb in list(self._listeners):
             cb(self)
@@ -172,6 +201,9 @@ class UiDialog:
 
 
 class UiDialogOk(UiDialog):
+    def has_responses(self):
+        return True     # OK
+
     @property
     def accepted(self):
         return self.response == ButtonType.DIALOG_RESPONSE_OK
@@ -208,7 +240,7 @@ class UiDialogTextInput(UiDialog):
     def show_dialog(self, icon_override=None, **kwargs):
         self.icon = icon_override
         self.last_msg = self.build_msg()
-        SHOWN.append(self)
+        self._shown()
 
     def type_and_ok(self, text):
         for field in self.last_msg.text_input:
@@ -238,6 +270,19 @@ class UiDialogNotification(UiDialog):
     expand_behavior = UiDialogNotificationExpandBehavior.USER_SETTING
     visual_type = UiDialogNotificationVisualType.INFORMATION
     information_level = UiDialogNotificationLevel.SIM
+    sent_to = None      # the Sim the message was sent through, None: sent without one
+
+    def build_msg(self, additional_tokens=(), **kwargs):
+        # build_icon_info_msg in distributor/shared_messages.py reads the portrait's (id, manager id)
+        if self.icon is not None:
+            self.icon[1].icon_info
+        return super().build_msg(additional_tokens, **kwargs)
+
+    def _shown(self):
+        # distribute_dialog in ui/ui_dialog_notification.py
+        owner = self.owner
+        self.sent_to = owner if owner is not None and owner.valid_for_distribution else None
+        super()._shown()
 
 
 class SimPickerRow:
@@ -464,8 +509,11 @@ class Sim(GameObject):  # like sims/sim.py
     def id(self):
         return self.sim_info.sim_id
 
-    def is_hidden(self):
-        return False
+    hidden_flags = 0
+    icon_info = (0, 0)
+
+    def is_hidden(self, allow_hidden_flags=0):
+        return bool(self.hidden_flags & ~allow_hidden_flags)
 
     _phone_affordances = [phone_option("phone_Travel", APP_TRAVEL), phone_option("phone_TravelWith", APP_TRAVEL),
                           phone_option("phone_TravelHome", APP_TRAVEL), phone_option("phone_Loose", None),
@@ -534,8 +582,28 @@ class FakeSimInfo:
     def sim_id(self):
         return self._sid + 1000 * GAME[0]
 
-    def get_sim_instance(self):
-        return self.sim
+    @property
+    def id(self):
+        return self.sim_id
+
+    # sims/sim_info_base_wrapper.py: a Sim removed from the game has no manager any more
+    manager = types.SimpleNamespace(id=1)
+
+    @property
+    def valid_for_distribution(self):
+        return self.manager is not None and self.id is not None
+
+    @property
+    def icon_info(self):
+        return self.id, self.manager.id
+
+    def ref(self, callback=None):
+        return weakref.ref(self, callback)
+
+    def get_sim_instance(self, *, allow_hidden_flags=0):
+        # sims/sim_info.py: nothing for a Sim who is hidden (at work, in a rabbit hole)
+        sim = self.sim
+        return None if sim is None or sim.is_hidden(allow_hidden_flags) else sim
 
     def get_mood(self):
         return Mood_Playful
@@ -603,6 +671,7 @@ _mod("services",
      active_household=lambda: types.SimpleNamespace(sim_info_gen=lambda: iter([ALEX, DOG])),
      sim_info_manager=lambda: types.SimpleNamespace(
          get_all=lambda: [ALEX, MIA, BELLA, DOG],
+         get=lambda sim_id: next((s for s in (ALEX, MIA, BELLA, DOG, LIN) if s.sim_id == sim_id), None),
          instanced_sims_gen=lambda: iter([ALEX.sim, MIA.sim, DOG.sim])),
      relationship_service=lambda: FakeRelService(),
      time_service=lambda: types.SimpleNamespace(sim_now=_now),
@@ -687,6 +756,7 @@ def run_timers():
 
 
 def load_zone():
+    ZONE[0] += 1
     return Zone().on_loading_screen_animation_finished()
 
 
