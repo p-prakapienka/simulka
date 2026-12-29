@@ -811,6 +811,18 @@ class PlayTests(unittest.TestCase):
         box.type_and_ok("0123456789abcdef.ZAIKEY")
         self.assertEqual(settings.load()["zai_key"], "0123456789abcdef.ZAIKEY")
 
+    def test_gigachat_key_from_settings(self):
+        g.click(g.ALEX, g.ALEX, "Simulka AI: Settings...")
+        g.SHOWN[-1].press("GigaChat key (Sber; free, for Russia)...")
+        box = g.SHOWN[-1]
+        self.assertIn("developers.sber.ru/studio", box.body_text())
+        box.type_and_ok("01234567-89ab-cdef-0123-456789abcdef")       # the Client ID, a likely mix-up
+        self.assertIn("not the Client ID", g.SHOWN[-1].body_text())
+        self.assertEqual(settings.load()["gigachat_key"], "")
+        box.type_and_ok("Basic " + fake_ai.GIGA_KEY)
+        self.assertEqual(settings.load()["gigachat_key"], fake_ai.GIGA_KEY)
+        self.assertIn("GigaChat: works", self.wait_for_dialog(len(g.SHOWN) + 1).body_text())
+
     def test_bad_key_is_refused(self):
         g.click(g.ALEX, g.ALEX, "Simulka AI: Settings...")
         g.SHOWN[-1].press("Gemini key (free, main)...")

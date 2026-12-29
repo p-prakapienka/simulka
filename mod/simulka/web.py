@@ -3,6 +3,10 @@
 https uses the game's ssl module when it exists; The Sims 4 ships without it,
 so normally Simulka's own TLS 1.3 client (tls.py) is used, with the
 bundled root certificates. http (local Ollama) uses a plain socket.
+
+Sber's GigaChat servers are the exception: their certificates come from Russia's
+own authority, and the login server only speaks TLS 1.2. Both are allowed for
+those two hosts only, so no other connection gets any weaker.
 """
 import os
 import socket
@@ -13,23 +17,28 @@ from simulka import core
 FORCE_OWN_TLS = [False]       # tests: use tls.py even where ssl exists
 ROOTS_PEM_OVERRIDE = [None]   # tests: trust these roots instead of the bundled ones
 
+SBER_HOSTS = {"ngw.devices.sberbank.ru", "api.giga.chat"}   # also trust rucacert.pem
+TLS12_HOSTS = {"ngw.devices.sberbank.ru"}                    # TLS 1.2 allowed
+
 _roots = [None]
+_sber_roots = [None]
 _ssl_ctx = [None, None]       # (context, error)
+_sber_ctx = [None]
 
 
 class WebError(Exception):
     pass
 
 
-def bundled_roots_pem():
+def bundled_roots_pem(name="cacert.pem"):
     try:
         import pkgutil
-        data = pkgutil.get_data("simulka", "cacert.pem")
+        data = pkgutil.get_data("simulka", name)
         if data:
             return data.decode("ascii")
     except Exception:
         pass
-    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cacert.pem")
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
     if os.path.exists(p):
         with open(p, "r") as fh:
             return fh.read()
@@ -48,6 +57,30 @@ def game_ssl():
         except Exception as e:
             _ssl_ctx[1] = "%s: %s" % (type(e).__name__, e)
     return _ssl_ctx[0]
+
+
+def _game_ssl_for(host):
+    ctx = game_ssl()
+    if ctx is None or host not in SBER_HOSTS:
+        return ctx
+    if _sber_ctx[0] is None:
+        import ssl
+        _sber_ctx[0] = ssl.create_default_context(cadata=_sber_pem())
+    return _sber_ctx[0]
+
+
+def _sber_pem():
+    return "\n".join(p for p in (ROOTS_PEM_OVERRIDE[0] or bundled_roots_pem(),
+                                 bundled_roots_pem("rucacert.pem")) if p)
+
+
+def _roots_for(host):
+    if host not in SBER_HOSTS:
+        return own_roots()
+    from simulka import x509
+    if _sber_roots[0] is None:
+        _sber_roots[0] = x509.RootStore(_sber_pem())
+    return _sber_roots[0]
 
 
 def own_roots():
@@ -148,7 +181,7 @@ def _connect(scheme, host, port, timeout):
         raise WebError("can't connect to %s (%s)" % (host, e))
     if scheme != "https":
         return sock
-    ctx = game_ssl()
+    ctx = _game_ssl_for(host)
     if ctx is not None:
         try:
             return ctx.wrap_socket(sock, server_hostname=host)
@@ -157,7 +190,7 @@ def _connect(scheme, host, port, timeout):
             raise WebError("secure connection to %s failed (%s)" % (host, e))
     from simulka import tls
     try:
-        return tls.TLSClient(sock, host, own_roots()).handshake()
+        return tls.TLSClient(sock, host, _roots_for(host), allow_tls12=host in TLS12_HOSTS).handshake()
     except tls.TLSError as e:
         sock.close()
         raise WebError("secure connection to %s failed: %s" % (host, e))

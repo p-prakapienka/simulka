@@ -40,6 +40,10 @@ class Base(unittest.TestCase):
         fake_ai.BEHAVIOUR.clear()
         del fake_ai.CALLS[:]
         del fake_ai.AUTH[:]
+        del fake_ai.GIGA_LOGINS[:]
+        fake_ai.GIGA_PASSES.clear()
+        fake_ai.RUNNING.update(now=0, most=0)
+        ai._logins.clear()
         self.tmp = tempfile.mkdtemp()
         core.set_mod_dir(self.tmp)
         ai.CHAIN.__init__()
@@ -192,8 +196,10 @@ class FreeOptionsTests(Base):
         return [c[1]["model"] for c in fake_ai.CALLS if c[0] == name and "model" in c[1]]
 
     def test_order_with_every_option(self):
-        self.write_settings(extra="zai_key = zai_FAKEKEY_0123456789\n" + self.FREE)
-        self.assertEqual([p["name"] for p in self.provs()], ["Gemini", "Groq", "Z.ai", "OVHcloud", "Ollama"])
+        self.write_settings(extra="zai_key = zai_FAKEKEY_0123456789\ngigachat_key = %s\n" % fake_ai.GIGA_KEY
+                                  + self.FREE)
+        self.assertEqual([p["name"] for p in self.provs()],
+                         ["Gemini", "Groq", "Z.ai", "GigaChat", "OVHcloud", "Ollama"])
 
     def test_zai_key_alone_works_with_thinking_off(self):
         self.write_settings(gemini="", groq="", ollama="no", extra="zai_key = zai_FAKEKEY_0123456789\n")
@@ -230,6 +236,88 @@ class FreeOptionsTests(Base):
         with self.assertRaises(ai.ProviderError) as cm:
             ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
         self.assertIn("OVHcloud isn't available from your internet connection", str(cm.exception))
+
+
+class GigaChatTests(Base):
+    """Sber's GigaChat: a login step first, then an OpenAI-style chat."""
+    MSGS = [{"role": "system", "content": "s"}, {"role": "user", "content": "x"}]
+
+    def setUp(self):
+        Base.setUp(self)
+        self.use_key(fake_ai.GIGA_KEY)
+
+    def use_key(self, key, extra=""):
+        self.write_settings(gemini="", groq="", ollama="no", extra="gigachat_key = %s\n%s" % (key, extra))
+
+    def ask(self):
+        return ai.CHAIN.complete(self.provs(), self.MSGS, temperature=0.5)
+
+    def models(self):
+        return [c[1]["model"] for c in fake_ai.CALLS if c[0] == "giga"]
+
+    def test_logs_in_once_and_talks(self):
+        self.assertEqual(self.ask()[1], "GigaChat")
+        self.ask()
+        self.assertEqual(len(fake_ai.GIGA_LOGINS), 1)
+        form, request_id, kind = fake_ai.GIGA_LOGINS[0]
+        self.assertEqual((form, kind), ("scope=GIGACHAT_API_PERS", "application/x-www-form-urlencoded"))
+        self.assertRegex(request_id, "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+        self.assertEqual(fake_ai.AUTH[-1], ("giga", "Bearer pass-1"))
+        body = fake_ai.CALLS[-1][1]
+        self.assertEqual(sorted(body), ["max_tokens", "messages", "model"])    # nothing it may reject
+        self.assertEqual(body["model"], "GigaChat-3-Ultra")
+
+    def test_new_login_when_the_pass_gets_old_or_is_refused(self):
+        self.ask()
+        ai._logins[fake_ai.GIGA_KEY] = ("pass-1", 0)           # 25 minutes later
+        self.ask()
+        self.assertEqual(fake_ai.AUTH[-1], ("giga", "Bearer pass-2"))
+        fake_ai.GIGA_PASSES.clear()                            # refused earlier than expected
+        self.ask()
+        self.assertEqual(fake_ai.AUTH[-1], ("giga", "Bearer pass-3"))
+        self.assertEqual(len(fake_ai.GIGA_LOGINS), 3)
+
+    def test_wrong_key_says_so(self):
+        self.use_key("MDEyMzQ1Njc6d3Jvbmc=")
+        with self.assertRaises(ai.ProviderError) as cm:
+            self.ask()
+        self.assertIn("GigaChat key looks wrong", str(cm.exception))
+        self.assertEqual(self.models(), [])
+
+    def test_used_up_model_moves_to_the_next(self):
+        fake_ai.BEHAVIOUR["giga"] = "402:GigaChat-3-Ultra"
+        self.assertEqual(self.ask()[1], "GigaChat")
+        self.assertEqual(self.models(), ["GigaChat-3-Ultra", "GigaChat-2-Max"])
+        self.use_key(fake_ai.GIGA_KEY, "gigachat_backup_models =\n")
+        ai._alt_model.clear()
+        with self.assertRaises(ai.ProviderError) as cm:
+            self.ask()
+        self.assertIn("GigaChat free limit reached", str(cm.exception))
+
+    def test_refused_topic(self):
+        fake_ai.BEHAVIOUR["giga"] = "blacklist"
+        with self.assertRaises(ai.ProviderError) as cm:
+            self.ask()
+        self.assertIn("doesn't want to talk about this topic", str(cm.exception))
+        self.assertEqual(self.models(), ["GigaChat-3-Ultra"])                # no pointless repeats
+        self.assertEqual(ai.CHAIN.cooldown_until, {})                        # and no pause afterwards
+        self.use_key(fake_ai.GIGA_KEY, "use_free_server = yes\n")
+        self.assertEqual(self.ask()[1], "OVHcloud")                          # another AI may answer
+
+    def test_one_request_at_a_time(self):
+        import threading
+        fake_ai.BEHAVIOUR["giga"] = "slow"
+        threads = [threading.Thread(target=self.ask) for _ in range(3)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual((len(self.models()), fake_ai.RUNNING["most"], len(fake_ai.GIGA_LOGINS)), (3, 1, 1))
+
+    def test_whole_chat_and_connection_check(self):
+        resp = ai.chat(chat_request())
+        self.assertEqual((resp["reply"], resp["mood"]), ("Reply from giga", "playful"))
+        self.assertIn("GigaChat: works", ai.test_connection()["info"])
 
 
 class ChatTests(Base):

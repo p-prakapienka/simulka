@@ -90,6 +90,7 @@ EN = {
     "set_gemini": "Gemini key (free, main)...",
     "set_groq": "Groq key (free, backup)...",
     "set_zai": "Z.ai key (free; for Russia and Belarus)...",
+    "set_gigachat": "GigaChat key (Sber; free, for Russia)...",
     "free_turn_on": "Use the free server without a key",
     "free_turn_off": "Stop using the free server without a key",
     "free_on": "Free server on: Sims can talk without a key. It answers a few messages a minute.",
@@ -115,6 +116,9 @@ EN = {
     "key_prompt": "Paste your {name} key here (Ctrl+V), then click Save.\nGet it at {url}",
     "key_saved": "{name} key saved. Checking it now...",
     "key_bad": "That doesn't look like a full key. Copy it again from {url}",
+    "key_bad_gigachat": ("That isn't the full authorization key. On {url} open your GigaChat API project, "
+                         "then API settings > Get key, and copy the Authorization key "
+                         "(\"Ключ авторизации\"), not the Client ID."),
     "lang_title": "Language",
     "lang_pick": "Which language should Sims speak?\nNow: {language}",
     "lang_saved": "Sims will now speak {language}.",
@@ -132,6 +136,8 @@ EN = {
                  "  console.groq.com/keys -> Create API Key\n\n"
                  "Z.ai (free; works in Russia and Belarus):\n"
                  "  z.ai -> sign up -> z.ai/manage-apikey/apikey-list -> Create a new API key\n\n"
+                 "GigaChat by Sber (free; only for residents of Russia, needs a Sber ID):\n"
+                 "  developers.sber.ru/studio -> GigaChat API project -> API settings -> Get key\n\n"
                  "No key at all: Simulka AI: Settings > Use the free server.\n\n"
                  "Keep your keys private, like passwords."),
 
@@ -157,6 +163,7 @@ EN = {
     "tip_groq": ("Tip: add a free backup in Simulka AI: Settings (a Groq or Z.ai key, or the free server). "
                  "Then Simulka AI switches to it by itself when Gemini is busy."),
     "err_blocked": "{name} isn't available from your internet connection",
+    "err_refused": "{name} doesn't want to talk about this topic. Try saying it differently",
     "err_ollama": "Ollama isn't running on this PC",
     "err_other": "{name}: {detail}",
     "err_no_key": "No AI chosen yet. Click your Sim > Simulka AI: Settings",
@@ -252,6 +259,7 @@ RU = {
     "set_gemini": "Ключ Gemini (бесплатный, основной)...",
     "set_groq": "Ключ Groq (бесплатный, запасной)...",
     "set_zai": "Ключ Z.ai (бесплатный; для России и Беларуси)...",
+    "set_gigachat": "Ключ GigaChat (Сбер; бесплатный, для России)...",
     "free_turn_on": "Бесплатный сервер без ключа",
     "free_turn_off": "Отключить бесплатный сервер без ключа",
     "free_on": "Бесплатный сервер включён: симы могут говорить без ключа. Он отвечает на несколько сообщений в минуту.",
@@ -277,6 +285,9 @@ RU = {
     "key_prompt": "Вставьте сюда ключ {name} (Ctrl+V) и нажмите «Сохранить».\nПолучить его: {url}",
     "key_saved": "Ключ {name} сохранён. Проверяю...",
     "key_bad": "Это не похоже на полный ключ. Скопируйте его ещё раз: {url}",
+    "key_bad_gigachat": ("Это не полный ключ авторизации. На сайте {url} откройте свой проект GigaChat API, "
+                         "затем «Настройки API» > «Получить ключ», и скопируйте «Ключ авторизации», "
+                         "а не Client ID."),
     "lang_title": "Язык",
     "lang_pick": "На каком языке говорят симы?\nСейчас: {language}",
     "lang_saved": "Теперь симы говорят: {language}.",
@@ -294,6 +305,8 @@ RU = {
                  "  console.groq.com/keys -> Create API Key\n\n"
                  "Z.ai (бесплатно; работает в России и Беларуси):\n"
                  "  z.ai -> регистрация -> z.ai/manage-apikey/apikey-list -> Create a new API key\n\n"
+                 "GigaChat от Сбера (бесплатно; только для резидентов России, нужен Сбер ID):\n"
+                 "  developers.sber.ru/studio -> проект GigaChat API -> Настройки API -> Получить ключ\n\n"
                  "Совсем без ключа: Симулька AI: Настройки > Бесплатный сервер без ключа.\n\n"
                  "Никому не показывайте свои ключи — это как пароль."),
 
@@ -319,6 +332,7 @@ RU = {
     "tip_groq": ("Совет: добавьте бесплатный запасной вариант в меню «Симулька AI: Настройки» (ключ Groq или Z.ai, "
                  "или бесплатный сервер). Тогда Симулька AI сама переключится на него, когда Gemini перегружен."),
     "err_blocked": "{name} недоступен через ваше интернет-подключение",
+    "err_refused": "{name} не хочет говорить на эту тему. Попробуйте сказать по-другому",
     "err_ollama": "Ollama не запущена на этом компьютере",
     "err_other": "{name}: {detail}",
     "err_no_key": "ИИ ещё не выбран. Нажмите на своего сима > Симулька AI: Настройки",

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 # Simulka AI: what happens after the player clicks a menu option.
 # Python 3.7 compatible (The Sims 4's Python).
+import base64
 import os
 import random
 import time
@@ -11,7 +12,9 @@ from simulka.texts import t
 GEMINI_URL = "aistudio.google.com/apikey"
 GROQ_URL = "console.groq.com/keys"
 ZAI_URL = "z.ai/manage-apikey/apikey-list"
-KEY_PAGES = {"gemini": ("Gemini", GEMINI_URL), "groq": ("Groq", GROQ_URL), "zai": ("Z.ai", ZAI_URL)}
+GIGACHAT_URL = "developers.sber.ru/studio"
+KEY_PAGES = {"gemini": ("Gemini", GEMINI_URL), "groq": ("Groq", GROQ_URL), "zai": ("Z.ai", ZAI_URL),
+             "gigachat": ("GigaChat", GIGACHAT_URL)}
 STYLES = ["joke", "flirt", "compliment", "deep", "gossip", "comfort", "argue", "ask",
           "weather", "interests", "hobbies", "dreams"]
 
@@ -351,6 +354,7 @@ def start_settings(actor_info=None):
                       [(t("set_gemini"), lambda: ask_key("gemini")),
                        (t("set_groq"), lambda: ask_key("groq")),
                        (t("set_zai"), lambda: ask_key("zai")),
+                       (t("set_gigachat"), lambda: ask_key("gigachat")),
                        (t("free_turn_off") if settings.is_yes(s.get("use_free_server", "no"))
                         else t("free_turn_on"), toggle_free_server),
                        (t("set_language"), ask_language),
@@ -378,13 +382,27 @@ def toggle_free_server():
         check_connection()
 
 
+def _gigachat_key(key):
+    """The authorization key, or "" when it's something else from the same page (an ID or a secret).
+    The real one is Base64 for "client ID:client secret"."""
+    if key.lower().startswith("basic"):
+        key = key[len("basic"):]
+    try:
+        return key if b":" in base64.b64decode(key, validate=True) else ""
+    except ValueError:
+        return ""
+
+
 def ask_key(which):
     name, url = KEY_PAGES[which]
 
     def save(text):
         key = "".join(text.split()).strip('"\'')
+        if which == "gigachat":
+            key = _gigachat_key(key)
         if not settings.key_looks_set(key):
-            game.show_ok(t("key_title", name=name), t("key_bad", url=url), ok=t("ok"))
+            game.show_ok(t("key_title", name=name),
+                         t("key_bad_gigachat" if which == "gigachat" else "key_bad", url=url), ok=t("ok"))
             return
         settings.set_value(which + "_key", key)
         ai.CHAIN.cooldown_until.clear()

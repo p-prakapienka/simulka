@@ -111,9 +111,45 @@ class CryptoVectors(unittest.TestCase):
         self.assertFalse(crypto.rsa_pss_verify(RSA_N, 65537, "sha256", MSG + b"!", RSA_PSS_SHA256))
         self.assertFalse(crypto.rsa_pkcs1_verify(RSA_N, 65537, "sha256", MSG, RSA_PSS_SHA256))
 
+    def test_prf_tls12(self):
+        # the well-known TLS 1.2 P_SHA256 test vector
+        out = crypto_prf("9bbe436ba940f017b17652849a71db35", b"test label", "a0ba9f936cda311827a6f796ffd5198c", 100)
+        self.assertEqual(out.hex(), "e3f229ba727be17b8d122620557cd453c2aab21d07c3d495329b52d4e61edb5a"
+                                    "6b301791e90d35c9c9a46b4e14baf9af0fa022f7077def17abfd3797c0564bab"
+                                    "4fbc91666e9def9b97fce34f796789baa48082d122ee42c5a72e5a5110fff701"
+                                    "87347b66")
+
+    def test_russian_root_is_the_known_one_and_only_for_sber(self):
+        import hashlib
+        ders = x509.pem_blocks(web.bundled_roots_pem("rucacert.pem"))
+        self.assertEqual([hashlib.sha256(d).hexdigest() for d in ders],
+                         ["d26d2d0231b7c39f92cc738512ba54103519e4405d68b5bd703e9788ca8ecf31"])
+        subject = x509.Certificate(ders[0]).subject
+        for host in ("api.giga.chat", "ngw.devices.sberbank.ru"):
+            self.assertIn(subject, web._roots_for(host).by_subject)
+        for host in ("generativelanguage.googleapis.com", "api.groq.com", "giga.chat"):
+            self.assertNotIn(subject, web._roots_for(host).by_subject)
+
     def test_bundled_roots_load(self):
         roots = x509.RootStore(web.bundled_roots_pem())
         self.assertGreater(roots.count, 100)
+
+
+def crypto_prf(secret, label, seed, length):
+    return tls.prf12("sha256", bytes.fromhex(secret), label, bytes.fromhex(seed), length)
+
+
+class Tamper(object):
+    """A connection on which something changes what the server sends."""
+
+    def __init__(self, sock, change):
+        self.sock, self.change = sock, change
+
+    def recv(self, n):
+        return self.change(self.sock.recv(n))
+
+    def __getattr__(self, name):
+        return getattr(self.sock, name)
 
 
 def _openssl(*args):
@@ -191,9 +227,11 @@ class OwnTLSAgainstOpenSSL(unittest.TestCase):
                 time.sleep(0.05)
         return port
 
-    def fetch(self, port, host="localhost", now=None):
+    def fetch(self, port, host="localhost", now=None, tls12=False, change=None):
         sock = socket.create_connection(("127.0.0.1", port), 10)
-        conn = tls.TLSClient(sock, host, self.roots, now=now).handshake()
+        if change:
+            sock = Tamper(sock, change)
+        conn = tls.TLSClient(sock, host, self.roots, now=now, allow_tls12=tls12).handshake()
         conn.sendall(b"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n")
         data = b""
         while True:
@@ -234,6 +272,143 @@ class OwnTLSAgainstOpenSSL(unittest.TestCase):
         with self.assertRaises(tls.TLSError) as cm:
             self.fetch(self.server("leafrsa", ["-no_tls1_3"]))
         self.assertIn("protocol version", str(cm.exception))
+
+    def test_tls12_every_cipher_group_and_key_type(self):
+        ec, rsa = ("leafec", "inter"), ("leafrsa", None)
+        cases = [(rsa, "ECDHE-RSA-AES128-GCM-SHA256", "X25519", 0xc02f, 0x1d),   # what Sber's login uses
+                 (rsa, "ECDHE-RSA-AES256-GCM-SHA384", "P-256", 0xc030, 0x17),
+                 (rsa, "ECDHE-RSA-CHACHA20-POLY1305", "P-384", 0xcca8, 0x18),
+                 (ec, "ECDHE-ECDSA-AES128-GCM-SHA256", "P-256", 0xc02b, 0x17),
+                 (ec, "ECDHE-ECDSA-AES256-GCM-SHA384", "P-256:P-384", 0xc02c, 0x17),
+                 (ec, "ECDHE-ECDSA-CHACHA20-POLY1305", "X25519:P-256", 0xcca9, 0x1d)]
+        for (cert, chain), cipher, groups, suite, group in cases:
+            port = self.server(cert, ["-no_tls1_3", "-cipher", cipher, "-groups", groups], chain)
+            conn, data = self.fetch(port, tls12=True)
+            self.assertTrue(data.startswith(b"HTTP/1.0 200"), (cipher, data[:60]))
+            self.assertGreater(len(data), 1000)
+            self.assertEqual((conn.version, conn.suite, conn.group), (0x0303, suite, group))
+
+    def test_tls12_signature_kinds(self):
+        for sig in ("RSA+SHA256", "RSA+SHA384", "RSA+SHA512", "RSA-PSS+SHA256"):
+            conn, _ = self.fetch(self.server("leafrsa", ["-no_tls1_3", "-sigalgs", sig]), tls12=True)
+            self.assertEqual(conn.version, 0x0303)
+
+    def test_tls13_still_preferred_when_tls12_is_allowed(self):
+        conn, _ = self.fetch(self.server("leafrsa"), tls12=True)
+        self.assertEqual(conn.version, 0x0304)
+
+    def test_tls12_refuses_bad_certificates_and_old_ciphers(self):
+        only12 = ["-no_tls1_3"]
+        for cert, chain, host, expected in (("leafec", "inter", "other.host", "different website"),
+                                            ("leafevil", None, "localhost", "trusted authority")):
+            with self.assertRaises(tls.TLSError) as cm:
+                self.fetch(self.server(cert, only12, chain), host, tls12=True)
+            self.assertIn(expected, str(cm.exception))
+        for cipher in ("AES128-GCM-SHA256", "ECDHE-RSA-AES128-SHA256", "DHE-RSA-AES128-GCM-SHA256"):
+            with self.assertRaises(tls.TLSError) as cm:
+                self.fetch(self.server("leafrsa", only12 + ["-cipher", cipher]), tls12=True)
+            self.assertIn("handshake failure", str(cm.exception))
+
+    def test_tls12_notices_tampering(self):
+        def flip(ctype, hs_type, offset):
+            """Flip one bit in the first record of this kind (hs_type: first handshake byte or None)."""
+            state = {"buf": b"", "done": False, "ccs": False}
+
+            def change(data):
+                # the test server's records arrive whole or in pieces: collect whole ones
+                state["buf"] += data
+                out = b""
+                while len(state["buf"]) >= 5:
+                    n = 5 + struct_len(state["buf"])
+                    if len(state["buf"]) < n:
+                        break
+                    rec, state["buf"] = state["buf"][:n], state["buf"][n:]
+                    encrypted = state["ccs"]
+                    if rec[0] == 20:
+                        state["ccs"] = True
+                    hit = rec[0] == ctype and (rec[5] == hs_type if hs_type is not None else encrypted)
+                    if hit and not state["done"]:
+                        state["done"] = True
+                        rec = rec[:offset] + bytes([rec[offset] ^ 1]) + rec[offset + 1:] if offset >= 0 else \
+                            rec[:offset] + bytes([rec[offset] ^ 1]) + (rec[offset + 1:] if offset < -1 else b"")
+                    out += rec
+                if out:
+                    return out
+                return change(self.current.recv(65536)) if data else b""
+            return change
+
+        def struct_len(buf):
+            return int.from_bytes(buf[3:5], "big")
+
+        port = self.server("leafrsa", ["-no_tls1_3"])
+        for args, expected in (((22, 12, -1), "signature check failed"),      # the server's key exchange
+                               ((22, None, -1), "damaged"),                   # its Finished message
+                               ((23, None, 20), "damaged")):                  # the page itself
+            sock = socket.create_connection(("127.0.0.1", port), 10)
+            self.current = sock
+            with self.assertRaises(tls.TLSError) as cm:
+                conn = tls.TLSClient(Tamper(sock, flip(*args)), "localhost", self.roots, allow_tls12=True).handshake()
+                conn.sendall(b"GET / HTTP/1.0\r\n\r\n")
+                while conn.recv():
+                    pass
+            self.assertIn(expected, str(cm.exception))
+            sock.close()
+
+    def test_tls12_change_cipher_spec_too_early_is_refused(self):
+        port = self.server("leafrsa", ["-no_tls1_3"])
+        state = {"n": 0}
+
+        def early(data):
+            state["n"] += 1
+            if state["n"] != 1:
+                return data
+            n = 5 + int.from_bytes(data[3:5], "big")
+            return data[:n] + b"\x14\x03\x03\x00\x01\x01" + data[n:]
+        with self.assertRaises(tls.TLSError) as cm:
+            self.fetch(port, tls12=True, change=early)
+        self.assertIn("unexpected message", str(cm.exception))
+
+    def test_talked_down_to_tls12_is_noticed(self):
+        """A server that knows TLS 1.3 while the connection ends up on 1.2: someone interfered."""
+        real = tls._ext
+        tls._ext = lambda kind, body: real(kind, b"\x02\x03\x03" if kind == 43 else body)
+        try:
+            with self.assertRaises(tls.TLSError) as cm:
+                self.fetch(self.server("leafrsa"), tls12=True)
+        finally:
+            tls._ext = real
+        self.assertIn("weakened", str(cm.exception))
+
+    def test_gigachat_login_over_tls12_and_chat_over_tls13(self):
+        """As in the game: the login server only knows TLS 1.2, the chat server knows 1.3."""
+        login = fake_ai.start_tls(self.p("leafrsa.crt"), self.p("leafrsa.key"), only_tls12=True)
+        chat = fake_ai.start_tls(self.p("leafrsa.crt"), self.p("leafrsa.key"))
+        core.set_mod_dir(tempfile.mkdtemp())
+        with open(settings.path(), "w") as fh:
+            fh.write("use_ollama = no\ngigachat_key = %s\ngigachat_url = https://localhost:%d/giga/v1\n"
+                     "gigachat_login_url = https://login.test.local:%d/gigalogin/api/v2/oauth\n"
+                     % (fake_ai.GIGA_KEY, chat.server_address[1], login.server_address[1]))
+        real_connect = socket.create_connection
+        socket.create_connection = lambda addr, *a: real_connect(("127.0.0.1", addr[1]), *a)
+        web.FORCE_OWN_TLS[0] = True
+        web.ROOTS_PEM_OVERRIDE[0] = open(self.p("roots.pem")).read()
+        web._roots[0] = None
+        ai._logins.clear()
+        no_proxy = os.environ["NO_PROXY"]
+        os.environ["NO_PROXY"] = os.environ["no_proxy"] = no_proxy + ",test.local"
+        try:
+            self.assertIn("protocol version", ai.test_connection()["info"])      # not allowed for just any host
+            web.TLS12_HOSTS.add("login.test.local")
+            self.assertIn("GigaChat: works", ai.test_connection()["info"])
+        finally:
+            socket.create_connection = real_connect
+            os.environ["NO_PROXY"] = os.environ["no_proxy"] = no_proxy
+            web.TLS12_HOSTS.discard("login.test.local")
+            web.FORCE_OWN_TLS[0] = False
+            web.ROOTS_PEM_OVERRIDE[0] = None
+            web._roots[0] = None
+            login.shutdown()
+            chat.shutdown()
 
     def test_whole_chat_over_https_without_ssl_module(self):
         """Gemini-style request through ai.py -> web.py -> tls.py, as in the game."""

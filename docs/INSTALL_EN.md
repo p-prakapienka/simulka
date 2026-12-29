@@ -116,7 +116,17 @@ Google's Gemini isn't available in some countries, for example Russia and Belaru
 
 **Option 2: no key at all.** In the game: click your Sim → **Simulka AI: Settings…** → **Use the free server without a key**. You should see **OVHcloud: works**. This free server (OVHcloud, in Europe) answers only a few messages a minute, so wait a moment between messages. In Russia some internet providers slow down connections to European servers, so it may not work for everyone.
 
-You can use both: Simulka AI tries Z.ai first and the free server when Z.ai can't answer.
+**Option 3: GigaChat by Sber (only for adult residents of Russia).** A Russian AI, so connections to it aren't slowed down in Russia. You need a Sber ID.
+
+1. Go to <https://developers.sber.ru/studio/workspaces/my-space/get/gigachat-api> and sign in with your Sber ID.
+2. Create a **GigaChat API** project as a private person. The free plan (*Freemium*) turns on by itself and lasts 12 months.
+3. In the project open **Настройки API** (API settings), click **Получить ключ** (Get key) and copy the **Ключ авторизации** (authorization key) right away: it is shown only once. Don't copy the Client ID, that's something else.
+4. In the game: click your Sim → **Simulka AI: Settings…** → **GigaChat key…** → paste → **Save**.
+5. After a few seconds you should see **GigaChat: works**.
+
+GigaChat refuses to talk about some topics; then you'll see a message about it.
+
+You can turn on several options: Simulka AI tries Z.ai first, then GigaChat, then the free server.
 
 ---
 
@@ -170,10 +180,11 @@ The mod is now called Simulka AI, but its folder is still called `Simulka`: keep
 | *"free limit reached"* | Today's free replies are used up. Wait until tomorrow, or add a Groq key. |
 | *"Gemini is overloaded right now"* | Google's servers are busy (HTTP 503); your key is fine. Simulka AI already retried and tried other Gemini models. Wait a minute and try again. A free Groq key (see above) lets Simulka AI switch automatically. |
 | *"isn't available from your internet connection"* | The free server can't be reached from your country or provider. Use a free Z.ai key instead (see above). |
+| *"doesn't want to talk about this topic"* | GigaChat has its own list of forbidden topics. Say it differently, or add a Z.ai key: another AI may answer. |
 | *"can't trust …"* or *"secure connection … failed"* | Check that your PC's date and time are correct, then try again. If it keeps happening, send `SimulkaData/errors.log` (in **Documents** → **Electronic Arts** → **The Sims 4**) to the mod author. |
 | Anything else | Send `SimulkaData/errors.log` (in **Documents** → **Electronic Arts** → **The Sims 4**) to the mod author. |
 
-**Privacy:** on free plans the AI companies (Google, Groq, Z.ai, OVHcloud) may use what you send to improve their products. Simulka AI sends only your Sims' names, traits and dialogue, so don't type real personal information into conversations.
+**Privacy:** on free plans the AI companies (Google, Groq, Z.ai, Sber, OVHcloud) may use what you send to improve their products. Simulka AI sends only your Sims' names, traits and dialogue, so don't type real personal information into conversations.
 
 **Coming from SimChatter?** Simulka AI is the new name of SimChatter.
 1. Copy the `Simulka` folder into **Mods**. Leave the old `SimChatter` folder there for now.

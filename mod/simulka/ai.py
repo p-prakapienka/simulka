@@ -65,16 +65,20 @@ def capabilities():
 
 
 class ProviderError(Exception):
-    def __init__(self, message, status=None, retry_after=None, body=""):
+    def __init__(self, message, status=None, retry_after=None, body="", refused=False):
         Exception.__init__(self, message)
+        self.refused = refused     # the service won't talk about this topic; it works otherwise
         self.status = status
         self.retry_after = retry_after
         self.body = body
 
 
 def _http_json(url, payload, headers, timeout):
+    return _post(url, json.dumps(payload).encode("utf-8"), headers, timeout)
+
+
+def _post(url, data, headers, timeout):
     from simulka import web
-    data = json.dumps(payload).encode("utf-8")
     all_headers = {"Content-Type": "application/json"}
     all_headers.update(headers)
     try:
@@ -97,6 +101,7 @@ def _http_json(url, payload, headers, timeout):
 
 
 ZAI_NAME = "Z.ai"
+GIGACHAT_NAME = "GigaChat"
 FREE_NAME = "OVHcloud"
 
 
@@ -115,6 +120,15 @@ def providers_from_settings(s):
         out.append({"name": ZAI_NAME, "base_url": s["zai_url"], "api_key": s["zai_key"].strip(),
                     "model": s["zai_model"], "max_tokens": 800, "timeout": 60,
                     "extra_body": {"thinking": {"type": "disabled"}}})
+    if settings.key_looks_set(s.get("gigachat_key")):
+        # Each model has its own yearly free allowance, so the others stand by. One request at
+        # a time per person; JSON mode isn't offered, so the prompt alone asks for JSON; Sber
+        # advises leaving the temperature out.
+        backups = [m.strip() for m in (s.get("gigachat_backup_models") or "").split(",") if m.strip()]
+        out.append({"name": GIGACHAT_NAME, "base_url": s["gigachat_url"], "api_key": s["gigachat_key"].strip(),
+                    "login_url": s["gigachat_login_url"], "model": s["gigachat_model"],
+                    "fallback_models": backups, "max_tokens": 800, "timeout": 60,
+                    "one_at_a_time": True, "plain_requests": True})
     if settings.is_yes(s.get("use_free_server", "no")) and s.get("free_model"):
         # No key: a few requests a minute per model and per player, so other models stand by.
         backups = [m.strip() for m in (s.get("free_backup_models") or "").split(",") if m.strip()]
@@ -128,7 +142,61 @@ def providers_from_settings(s):
     return out
 
 
+# --------------------------------------------------------------------------
+# GigaChat's login: the player's key buys a pass that works for 30 minutes
+# --------------------------------------------------------------------------
+
+LOGIN_KEEP = 25 * 60
+_logins = {}                       # key -> (pass, use_until)
+_giga_lock = threading.RLock()     # GigaChat answers one request at a time per person
+
+
+def _request_id():
+    """A random UUID (version 4), which Sber wants with every login."""
+    b = bytearray(os.urandom(16))
+    b[6], b[8] = b[6] & 0x0f | 0x40, b[8] & 0x3f | 0x80
+    h = "".join("%02x" % x for x in b)
+    return "-".join((h[:8], h[8:12], h[12:16], h[16:20], h[20:]))
+
+
+def _login(prov):
+    key = prov["api_key"]
+    known = _logins.get(key)
+    if known and time.time() < known[1]:
+        return known[0]
+    try:
+        answer = _post(prov["login_url"], b"scope=GIGACHAT_API_PERS",
+                       {"Content-Type": "application/x-www-form-urlencoded",
+                        "Authorization": "Basic " + key, "RqUID": _request_id()}, prov.get("timeout", 45))
+    except ProviderError as e:
+        if e.status == 400:
+            e.status = 401         # Sber's answer to a key that isn't complete
+        raise
+    token = answer.get("access_token") if isinstance(answer, dict) else None
+    if not token:
+        raise ProviderError("the login gave no pass")
+    _logins[key] = (token, time.time() + LOGIN_KEEP)
+    return token
+
+
 def call_provider(prov, messages, json_mode=True, max_tokens=None, temperature=None):
+    if not prov.get("login_url"):
+        return _call_provider(prov, messages, json_mode, max_tokens, temperature)
+    with _giga_lock:
+        for attempt in (0, 1):
+            had_login = prov["api_key"] in _logins
+            signed_in = dict(prov, api_key=_login(prov))
+            try:
+                return _call_provider(signed_in, messages, json_mode, max_tokens, temperature)
+            except ProviderError as e:
+                if e.status != 401:
+                    raise
+                _logins.pop(prov["api_key"], None)
+                if attempt or not had_login:
+                    raise          # a brand new pass was refused too
+
+
+def _call_provider(prov, messages, json_mode=True, max_tokens=None, temperature=None):
     url = prov["base_url"].rstrip("/") + "/chat/completions"
     headers = {}
     if prov.get("api_key"):
@@ -139,14 +207,16 @@ def call_provider(prov, messages, json_mode=True, max_tokens=None, temperature=N
         "temperature": prov.get("temperature", 0.9) if temperature is None else temperature,
         "max_tokens": max_tokens or prov.get("max_tokens", 800),
     }
-    if json_mode:
+    if prov.get("plain_requests"):
+        del body["temperature"]
+    elif json_mode:
         body["response_format"] = {"type": "json_object"}
     body.update(prov.get("extra_body") or {})
     timeout = prov.get("timeout", 45)
     try:
         result = _http_json(url, body, headers, timeout)
     except ProviderError as e:
-        if e.status != 400:
+        if e.status != 400 or prov.get("plain_requests"):
             raise
         # Some models reject JSON mode or extra options: retry once with the plain request.
         plain = {k: body[k] for k in ("model", "messages", "temperature", "max_tokens")}
@@ -155,6 +225,8 @@ def call_provider(prov, messages, json_mode=True, max_tokens=None, temperature=N
         text = result["choices"][0]["message"].get("content") or ""
     except (KeyError, IndexError, TypeError, AttributeError):
         raise ProviderError("unexpected answer: %s" % str(result)[:300])
+    if "blacklist" in str(result["choices"][0].get("finish_reason")):
+        raise ProviderError("won't talk about this topic", refused=True)   # GigaChat's own filter
     if not text.strip():
         raise ProviderError("empty answer")
     return text
@@ -236,8 +308,10 @@ def call_with_retries(prov, messages, json_mode=True, max_tokens=None, temperatu
             return call_provider(first, messages, json_mode, max_tokens, temperature)
         except ProviderError as e:
             last = e
-            if e.status == 429 and prov.get("fallback_models"):
-                break  # this model's per-minute limit: go straight to the next model
+            if e.status == 429 and prov.get("one_at_a_time"):
+                continue  # another request is still running: wait and try the same model again
+            if e.status in (402, 404, 429) and prov.get("fallback_models"):
+                break  # this model's limit is used up, or it's gone: go straight to the next model
             if not is_busy(e):
                 raise
     if prov.get("busy_fallback_models"):
@@ -256,6 +330,8 @@ def call_with_retries(prov, messages, json_mode=True, max_tokens=None, temperatu
             return text
         except ProviderError as e:
             core.log_error("%s: backup model %s failed: %s" % (name, model, e))
+            if e.refused:
+                raise
             if not is_busy(e) and e.status not in (400, 404):
                 last = e
     _alt_model.pop(name, None)
@@ -263,6 +339,8 @@ def call_with_retries(prov, messages, json_mode=True, max_tokens=None, temperatu
 
 
 def friendly_error(name, e):
+    if e.refused:
+        return texts.t("err_refused", name=name)
     if e.status in (401, 403) and name == FREE_NAME:
         return texts.t("err_blocked", name=name)
     if e.status in (400, 401, 403) and name != "Ollama":
@@ -271,7 +349,7 @@ def friendly_error(name, e):
         return texts.t("err_key", name=name)
     if e.status == 404:
         return texts.t("err_model", name=name)
-    if e.status == 429:
+    if e.status in (402, 429):
         return texts.t("err_limit", name=name)
     if is_busy(e):
         return texts.t("err_busy", name=name)
@@ -305,7 +383,11 @@ class ProviderChain(object):
             _write_json(self._usage_path(), usage)
 
     def _cool(self, name, err):
-        if err.status == 429:
+        if err.refused:
+            return
+        if err.status == 402:      # GigaChat: this year's free allowance is used up
+            secs = 1800
+        elif err.status == 429:
             body = (err.body or "").lower()
             daily = "per day" in body or "perday" in body or "daily" in body or "rpd" in body
             secs = err.retry_after or (1800 if daily else 60)
@@ -350,7 +432,7 @@ class ProviderChain(object):
                 if not (prov.get("quiet_if_missing") and e.status is None and problems):
                     problems.append(self.last_error[name])
         message = texts.t("err_none", problems="; ".join(problems))
-        if not any(p["name"] in ("Groq", ZAI_NAME, FREE_NAME) for p in provs):
+        if not any(p["name"] in ("Groq", ZAI_NAME, GIGACHAT_NAME, FREE_NAME) for p in provs):
             message += "\n\n" + texts.t("tip_groq")
         raise ProviderError(message)
 

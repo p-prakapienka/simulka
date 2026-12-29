@@ -6,7 +6,7 @@ so existing installs, settings and memories carry on unchanged.
 
 Self-contained Sims 4 script mod: AI conversations using the player's own free
 keys. Order: Gemini, Groq, Z.ai (free GLM Flash; for Russia and Belarus, where Gemini
-isn't available), the keyless OVHcloud AI Endpoints free tier (off unless the player turns
+isn't available), GigaChat (Sber; residents of Russia only), the keyless OVHcloud AI Endpoints free tier (off unless the player turns
 it on; 2 requests a minute per model, so it rotates through backup models), local Ollama last.
 Nothing to install besides the mod. Player instructions: `docs/INSTALL_EN.md`,
 `docs/INSTALL_RU.md` (built into HTML in the download).
@@ -25,10 +25,11 @@ Nothing to install besides the mod. Player instructions: `docs/INSTALL_EN.md`,
 | `mod/simulka/settings.py` | `Simulka_Settings.txt` (plain text, key = value) |
 | `mod/simulka/core.py` | Paths and the error log. Player data (`Simulka_Settings.txt`, memory, `errors.log`) lives in `The Sims 4/SimulkaData`, outside Mods, so replacing the mod folder can't erase it; 0.12 and older kept it in `Mods/Simulka` and it is moved on the first start |
 | `mod/simulka/web.py` | Small HTTP/1.1 client for all AI requests (game `ssl` if present, else `tls.py`) |
-| `mod/simulka/tls.py` | Pure-Python TLS 1.3 client: the game's Python has no `ssl` module |
+| `mod/simulka/tls.py` | Pure-Python TLS 1.3 client: the game's Python has no `ssl` module. TLS 1.2 (ECDHE + AEAD only) for hosts in `web.TLS12_HOSTS`: Sber's login server |
 | `mod/simulka/x509.py` | Certificate checks: host name, dates, chain to a bundled root, CA flags |
 | `mod/simulka/crypto.py` | SHA-2, HMAC/HKDF, X25519, P-256/P-384, RSA verify, AES-GCM, ChaCha20-Poly1305 |
 | `mod/simulka/cacert.pem` | certifi (Mozilla) root certificates trusted by `x509.py` |
+| `mod/simulka/rucacert.pem` | Russian Trusted Root CA, trusted only for the hosts in `web.SBER_HOSTS` (GigaChat) |
 | `docs/` | Player guides (Markdown → HTML with pandoc) |
 | `tests/` | Fake AI server + fake game modules modelled on the decompiled game code |
 | `mod/simulka/migrate.py` | First start after the rename: copies keys and memories from an old `Mods/SimChatter` folder |

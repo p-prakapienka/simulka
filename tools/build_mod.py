@@ -13,7 +13,7 @@ the old folder in Mods.
 
 The .ts4script holds the simulka package compiled to .pyc by Python 3.7
 (the game's Python; the game ignores .py files and other .pyc versions)
-plus cacert.pem. Source code and tests are never put into the player download.
+plus cacert.pem and rucacert.pem. Source code and tests are never put into the player download.
 
     python tools/build_mod.py --py37 path/to/python3.7 [--build "build 12, 2026-12-17"]
 
@@ -82,7 +82,7 @@ def build_script(out_path, py37):
                     with open(full, "rb") as fh:
                         if fh.read(4) != PY37_MAGIC:
                             raise SystemExit("%s is not Python 3.7 bytecode: the game would skip it" % name)
-                elif name != "cacert.pem":
+                elif name not in ("cacert.pem", "rucacert.pem"):
                     continue
                 zf.write(full, "simulka/" + name)
     finally:
