@@ -2,6 +2,7 @@
 
 Run:  python -m unittest discover -s tests -v
 """
+import json
 import os
 import shutil
 import struct
@@ -179,6 +180,140 @@ class SettingsFileTests(Base):
         self.assertIs(settings.set_value("language", "\ud800"), False)
         self.assertIn("could not write", self.log())
         self.assertNotIn("AIzaFAKEKEY", self.log())
+
+
+class ModelNameTests(Base):
+    """SIM-051: a model name in the player's file only counts if the player chose it."""
+    # Every model name that any version of the mod had as its default. Add new ones, never remove any.
+    EVER = {"gemini_model": ["gemini-3.1-flash-lite"], "groq_model": ["openai/gpt-oss-20b"],
+            "ollama_model": ["gemma4:e4b"], "zai_model": ["glm-4.7-flash"],
+            "gigachat_model": ["GigaChat-3-Ultra"], "free_model": ["gpt-oss-120b"]}
+    KEYS = ("gemini_key = AIzaMINE_0123456789\ngroq_key = gsk_MINE_0123456789\nzai_key = zai_MINE_0123456789\n"
+            "gigachat_key = giga_MINE_0123456789\nuse_free_server = yes\n")
+
+    def put(self, text):
+        with open(settings.path(), "w", encoding="utf-8") as fh:
+            fh.write(self.KEYS + text)
+
+    def text(self):
+        with open(settings.path(), encoding="utf-8") as fh:
+            return fh.read()
+
+    def models(self):
+        return [p["model"] for p in self.provs()]
+
+    def next_version(self):
+        """A later version of the mod, with a new default for every model."""
+        new = {k: "new-" + k for k in self.EVER}
+        old = {k: tuple(v) for k, v in self.EVER.items()}
+        return mock.patch.dict(settings.DEFAULTS, new), mock.patch.dict(settings.OLD_MODELS, old)
+
+    def test_no_old_default_is_forgotten(self):
+        self.assertEqual(set(self.EVER), {k for k in settings.DEFAULTS if k.endswith("_model")})
+        self.assertEqual(set(self.EVER), set(settings.OLD_MODELS))
+        for key, names in self.EVER.items():
+            self.assertIn(settings.DEFAULTS[key], names,
+                          "%s has a new default: ADD it to EVER here, and keep the old ones" % key)
+            for name in names:
+                if name != settings.DEFAULTS[key]:
+                    self.assertIn(name, settings.OLD_MODELS[key],
+                                  "%s: players' files still hold this old default" % key)
+
+    def test_new_defaults_reach_old_files(self):
+        written = "".join("%s = %s\n" % (k, v[0]) for k, v in self.EVER.items())
+        empty = "".join("%s =\n" % k for k in self.EVER)
+        defaults, old = self.next_version()
+        with defaults, old:
+            for text in (written, empty, ""):
+                self.put(text)
+                self.assertEqual(self.models(), ["new-" + k for k in (
+                    "gemini_model", "groq_model", "zai_model", "gigachat_model", "free_model", "ollama_model")])
+                self.assertEqual(self.text(), self.KEYS + text)          # only read
+
+    def test_unchanged_models_are_not_fixed_in_the_file(self):
+        self.put("".join("%s = %s\n" % (k, v[0]) for k, v in self.EVER.items()))
+        self.assertTrue(settings.set_value("language", "Polish"))
+        for key, names in self.EVER.items():
+            self.assertIn("\n# %s = %s\n" % (key, names[0]), self.text())
+            self.assertNotIn(key, settings.parse(self.text()))
+        defaults, old = self.next_version()
+        with defaults, old:
+            self.assertEqual(settings.load()["gemini_model"], "new-gemini_model")
+        os.remove(settings.path())
+        settings.load()                                                 # a new player's file
+        self.assertFalse([k for k in settings.parse(self.text()) if k.endswith("_model")])
+
+    def test_chosen_models_and_backups_are_kept(self):
+        mine = "".join("%s = my-%s\n" % (k, k) for k in self.EVER)
+        self.put(mine + "free_backup_models = one, two\nmemory_lines = 40\n")
+        settings.set_value("language", "Polish")
+        settings.set_value("thoughts", "off")
+        defaults, old = self.next_version()
+        with defaults, old:
+            settings.set_value("language", "English")
+            s = settings.load()
+        for key in self.EVER:
+            self.assertEqual(s[key], "my-" + key)
+            self.assertEqual(self.text().count(key + " = "), 1)
+        self.assertEqual((s["free_backup_models"], s["memory_lines"]), ("one, two", "40"))
+
+
+    def test_one_chosen_model_among_unchanged_ones(self):
+        """Also what an older version of the mod reads from the file: no empty and no missing names."""
+        self.put("gemini_model = gemini-2.5-flash\ngroq_model = openai/gpt-oss-20b\n")
+        self.assertTrue(settings.set_value("thoughts", "off"))
+        old_mod = dict(settings.DEFAULTS, **settings.parse(self.text()))
+        for s in (old_mod, settings.load()):
+            self.assertEqual({k: s[k] for k in self.EVER},
+                             dict({k: v[0] for k, v in self.EVER.items()}, gemini_model="gemini-2.5-flash"))
+            self.assertEqual((s["gemini_key"], s["gigachat_key"]), ("AIzaMINE_0123456789", "giga_MINE_0123456789"))
+        defaults, old = self.next_version()
+        with defaults, old:
+            self.assertEqual(self.models()[:2], ["gemini-2.5-flash", "new-groq_model"])
+
+
+class UsageFileTests(Base):
+    """SIM-053: whatever is wrong with usage.json, the player sees the AI's answer."""
+
+    def check(self, logged=1):
+        ai.CHAIN.__init__()
+        log = os.path.join(core.data_dir(), "errors.log")
+        if os.path.exists(log):
+            os.remove(log)
+        for n in range(1, 4):
+            core._waited[:] = [0.0, 0.0]
+            resp = ai.chat(chat_request())
+            self.assertEqual((resp["ok"], resp.get("reply")), (True, "Reply from gemini"))
+            self.assertTrue(ai.think({"save_id": "s", "sim": {"id": "2", "name": "Mia"}})["ok"])
+            self.assertEqual(ai.CHAIN.status(self.provs())[0]["used_today"], 2 * n)
+        self.assertIn("Gemini: works", ai.test_connection()["info"])
+        with open(log, encoding="utf-8") as fh:
+            self.assertEqual(fh.read().count("usage.json can't be used"), logged)
+
+    def test_held(self):
+        for kinds in (("read", "write", "replace"), ("replace",)):
+            with open(ai.CHAIN._usage_path(), "w") as fh:
+                fh.write("{}")
+            with self.subTest(kinds=kinds), Held("usage.json", kinds=kinds):
+                self.check()
+
+    def test_cant_be_written(self):
+        os.makedirs(ai.CHAIN._usage_path())            # a folder with that name
+        self.check()
+
+    def test_other_shapes(self):
+        today = time.strftime("%Y-%m-%d")
+        for text in ("[]", "[1]", "5", '"x"', "null", '{"day": "%s"}' % today, '{"day": "%s", "counts": []}' % today,
+                     '{"day": "%s", "counts": {"Gemini": "x"}}' % today, '{"counts": {}}', "{oops", "[" * 100000):
+            with self.subTest(text=text[:40]):
+                with open(ai.CHAIN._usage_path(), "w") as fh:
+                    fh.write(text)
+                ai.CHAIN.__init__()
+                self.assertEqual(ai.CHAIN.status(self.provs())[0]["used_today"], 0)
+                resp = ai.chat(chat_request())
+                self.assertEqual((resp["ok"], resp.get("reply")), (True, "Reply from gemini"))
+                ai.CHAIN.__init__()                    # the file is good again
+                self.assertEqual(ai.CHAIN.status(self.provs())[0]["used_today"], 1)
 
 
 class HeldMemoryTests(Base):
@@ -634,6 +769,105 @@ class BusyTests(Base):
         self.assertIn("Gemini is overloaded right now", msg)
         self.assertIn("add a free backup", msg)
 
+    MAIN, KEPT, SECOND = "gemini-3.1-flash-lite", "gemini-2.5-flash", "gemini-flash-latest"
+
+    def with_kept_backup(self, **codes):
+        """Gemini's main model was busy, so KEPT is asked first. Now the models answer like this."""
+        fake_ai.BEHAVIOUR["gemini"] = "503main"
+        ai.CHAIN.__init__()
+        ai._alt_model.clear()
+        ai.CHAIN.complete(self.provs(), [{"role": "user", "content": "x"}])
+        self.assertEqual(ai._alt_model["Gemini"][0], self.KEPT)
+        del fake_ai.CALLS[:]
+        fake_ai.BEHAVIOUR["gemini"] = "models:" + ",".join(
+            "%s=%s" % (getattr(self, k), v) for k, v in sorted(codes.items()))
+
+    def test_kept_backup_that_fails_gives_way_to_the_main_model(self):
+        """SIM-052"""
+        for code, asked in (("429", 1), ("404", 1), ("400", 2), ("503", 1), ("garbled", 1), ("empty", 2)):
+            with self.subTest(code=code):
+                self.with_kept_backup(KEPT=code)
+                self.assertEqual(ai.chat(chat_request())["provider"], "Gemini")
+                self.assertEqual(self.posts("gemini"), [self.KEPT] * asked + [self.MAIN])   # 400: once more, plain
+                del fake_ai.CALLS[:]
+                ai.chat(chat_request())
+                self.assertEqual(self.posts("gemini"), [self.MAIN])
+                self.assertEqual(ai.CHAIN.cooldown_until, {})
+
+    def test_then_the_other_backups(self):
+        for main, tries in (("503", 2), ("429", 1), ("404", 1)):
+            with self.subTest(main=main):
+                self.with_kept_backup(KEPT="429", MAIN=main)
+                self.assertEqual(ai.chat(chat_request())["provider"], "Gemini")
+                self.assertEqual(self.posts("gemini"), [self.KEPT] + [self.MAIN] * tries + [self.SECOND])
+                self.assertEqual(ai._alt_model["Gemini"][0], self.SECOND)
+
+    def test_busy_kept_backup_is_asked_once_more_at_the_end(self):
+        self.with_kept_backup(KEPT="503", MAIN="503")
+        with mock.patch.object(fake_ai, "MODELS", ["models/" + self.MAIN, "models/" + self.KEPT]):
+            ai._model_list.clear()
+            ai.chat(chat_request())
+        self.assertEqual(self.posts("gemini"), [self.KEPT, self.MAIN, self.MAIN, self.KEPT])
+
+    def test_waiting_doesnt_grow(self):
+        self.with_kept_backup(KEPT="429", MAIN="503")
+        ai.RETRY_DELAYS[:] = [1.5, 3.0]
+        with mock.patch.object(ai.time, "sleep") as sleep:
+            ai.chat(chat_request())
+        self.assertEqual([c[0][0] for c in sleep.call_args_list], [3.0])
+
+    def test_errors_that_hit_every_model_dont_ask_more(self):
+        for code, asked in (("401", 1), ("403", 1), ("key", 2), ("refused", 1)):
+            with self.subTest(code=code):
+                self.with_kept_backup(KEPT=code)
+                self.assertEqual(ai.chat(chat_request())["provider"], "Groq")
+                self.assertEqual(self.posts("gemini"), [self.KEPT] * asked)
+                self.assertEqual(ai._alt_model["Gemini"][0], self.KEPT)
+        self.with_kept_backup()
+        self.write_settings(extra="gemini_url = http://127.0.0.1:1/gemini\n")
+        with mock.patch.object(ai, "_http_json", side_effect=ai._http_json) as sent:
+            self.assertEqual(ai.chat(chat_request())["provider"], "Groq")
+        self.assertEqual([c[0][1]["model"] for c in sent.call_args_list], [self.KEPT, "openai/gpt-oss-20b"])
+
+    def test_kept_backup_that_takes_too_long(self):
+        self.with_kept_backup(MAIN="503")
+        from simulka import web
+        real_send = ai._http_json
+
+        def send(url, payload, headers, timeout):
+            if payload["model"] == self.KEPT:
+                e = web.WebError("took too long")
+                e.reached = True
+                with mock.patch.object(web, "request", side_effect=e):
+                    return real_send(url, payload, headers, timeout)
+            return real_send(url, payload, headers, timeout)
+        with mock.patch.object(ai, "_http_json", send):
+            self.assertEqual(ai.chat(chat_request())["provider"], "Gemini")
+        self.assertEqual(self.posts("gemini"), [self.MAIN, self.MAIN, self.SECOND])
+
+    def test_kept_backup_that_really_hangs(self):
+        """The same through a real connection: the server takes the question and never answers."""
+        self.with_kept_backup(KEPT="hang")
+        prov = dict(self.provs()[0], timeout=0.3)
+        self.assertIn("Gemini", ai.CHAIN.complete([prov], [{"role": "user", "content": "x"}])[1])
+        self.assertEqual(self.posts("gemini"), [self.KEPT, self.MAIN])
+        self.assertNotIn("Gemini", ai._alt_model)
+
+    def test_busy_main_model_with_backups_at_their_limit_is_only_busy(self):
+        self.write_settings(groq="", ollama="no")
+        for kept in (False, True):
+            with self.subTest(kept=kept):
+                self.with_kept_backup()
+                if not kept:
+                    ai._alt_model.clear()
+                fake_ai.BEHAVIOUR["gemini"] = "models:%s=503,%s" % (self.MAIN, ",".join(
+                    m[len("models/"):] + "=429" for m in fake_ai.MODELS if self.MAIN not in m))
+                resp = ai.chat(chat_request())
+                self.assertIn("Gemini is overloaded right now", resp["error"])
+                self.assertNotIn("limit", resp["error"])
+                self.assertLessEqual(ai.CHAIN.status(self.provs())[0]["paused_for"], 20)
+                self.assertLessEqual(len(self.posts("gemini")), 5)
+
     def test_busy_message_in_russian(self):
         settings.set_value("language", "Russian")
         e = ai.ProviderError("HTTP 503", status=503)
@@ -748,6 +982,61 @@ class EmptyAnswerTests(Base):
             self.assertEqual(ai.parse_thought(text)["thought"], "", text)
         self.assertEqual(ai.parse_reply("[laughs] Hi!")["reply"], "[laughs] Hi!")
         self.assertEqual(ai.parse_reply('"Sul sul!"')["reply"], "Sul sul!")
+
+
+class CodeInAnswerTests(Base):
+    """SIM-054: code is never shown, wherever it starts in the answer."""
+    CODE = ['Sure! {"reply": "Hel', "Sure! {'reply': 'Hel", "Sure! {\u201creply\u201d: \u201cHel", 'Hi there! {',
+            'Hi there! {"', 'Hi there! {"rep', 'Hi! {reply: "Hel', 'Hi Mia!", "mood": "happy"}', "Hi! \u2018thought\u2019 : ",
+            'Hi! [{"a', 'Hi! ["Hello", "you', "Hi! ['Hello', 'you", 'Hi! ["Hel', "Hi! [1, 2", "Here you go:\n```json", "Here:\n```",
+            'Here:\n```json\n{"reply": "Hel\n```', '"{\\"reply\\": \\"Hel', '\u041f\u0440\u0438\u0432\u0435\u0442! {"reply": "\u041a\u0430',
+            'Hi! {"reply": "a"} {"reply": "b"}', "Hi! {}", 'Hi! "Reply":']
+    WORDS = ["[laughs] Hi!", "Hi {sighs} Mia", "I'm sad :{", "So sad :'{ really", "Ugh :-{ PS: call me", 'He said "I miss you :{" again',
+             'My reply: "no", my mood: great :]', "She said: 'text me' (at 5:30)", "['tis the season] Ho ho!", "Lots [of] (brackets) =[",
+             "\u041c\u043e\u0439 \u043e\u0442\u0432\u0435\u0442: \u00ab\u043d\u0435\u0442\u00bb [\u0441\u043c\u0435\u0451\u0442\u0441\u044f] :)", "\u041e\u043d \u0441\u043a\u0430\u0437\u0430\u043b: \"\u043f\u0440\u0438\u0432\u0435\u0442\" {\u0432\u0437\u0434\u044b\u0445\u0430\u0435\u0442} :{"]
+
+    def test_which_texts_are_code(self):
+        for text in self.CODE:
+            for wrap in (lambda x, key: x, lambda x, key: json.dumps({key: x})):
+                self.assertEqual(ai.parse_reply(wrap(text, "reply"))["reply"], "", text)
+                self.assertEqual(ai.parse_thought(wrap(text, "thought"))["thought"], "", text)
+        for text in self.WORDS:
+            for wrap in (lambda x, key: x, lambda x, key: "Sure!\n```json\n%s\n```" % json.dumps({key: x}),
+                         lambda x, key: "Here: %s Enjoy!" % json.dumps({key: x})):
+                self.assertEqual(ai.parse_reply(wrap(text, "reply"))["reply"], text)
+                self.assertEqual(ai.parse_thought(wrap(text, "thought"))["thought"], text)
+        self.assertEqual(ai.parse_reply("```\nHi Mia!\n```")["reply"], "Hi Mia!")
+        self.assertEqual(ai.parse_reply('{"reply": {"text": "Hi"}}')["reply"], "")
+        self.assertEqual(ai.parse_reply('{"actor_line": " ", "reply": "Hi"}')["reply"], "Hi")
+
+    def test_asked_again(self):
+        answers = self.CODE + [json.dumps({"actor_line": 'Hi {"a": 1}', "reply": "Hello", "thought": "[]"}),
+                               json.dumps({"reply": 'Hi {"mood"', "thought": '```{"a'})]
+        for n, text in enumerate(answers):
+            for run, key in ((lambda: ai.chat(dict(chat_request(), save_id="code%d" % n)), "reply"),
+                             (lambda: ai.think({"save_id": "s", "sim": {"id": "2", "name": "Mia"}}), "thought")):
+                with self.subTest(text=text, key=key):
+                    fake_ai.EMPTY["gemini"] = ["say:" + text]
+                    del fake_ai.CALLS[:]
+                    self.assertIn("from gemini", run()[key])
+                    self.assertEqual(len(fake_ai.CALLS), 2)
+
+    def test_cut_off_anywhere(self):
+        """A good answer, with and without words before it, cut off after every character."""
+        good = {"actor_line": "Hi!", "reply": "Hello [laughs] :)", "thought": "Hmm, {sighs} Mom.", "mood": "happy"}
+        for before in ("", "Sure! ", "\u041a\u043e\u043d\u0435\u0447\u043d\u043e: "):
+            for code in (json.dumps(good), json.dumps(good, indent=2), repr(good)):
+                for end in range(1, len(code) + 1):
+                    text = before + code[:end]
+                    self.assertIn(ai.parse_reply(text)["reply"], ("", good["reply"]), text)
+                    self.assertIn(ai.parse_thought(text)["thought"], ("", good["thought"]), text)
+
+    def test_code_typed_by_the_player(self):
+        """The AI repeats it as the actor's line; that must not make every answer count as empty."""
+        typed = 'What is {"a": 1}?'
+        fake_ai.BEHAVIOUR["gemini"] = "say:" + json.dumps({"actor_line": typed, "reply": "No idea!"})
+        resp = ai.chat(chat_request(msg=typed))
+        self.assertEqual((resp["actor_line"], resp["reply"], resp["provider"]), (typed, "No idea!", "Gemini"))
 
 
 class GigaChatTests(Base):

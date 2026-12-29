@@ -65,8 +65,10 @@ def capabilities():
 
 
 class ProviderError(Exception):
-    def __init__(self, message, status=None, retry_after=None, body="", refused=False, empty=False):
+    def __init__(self, message, status=None, retry_after=None, body="", refused=False, empty=False,
+                 offline=False):
         Exception.__init__(self, message)
+        self.offline = offline     # the service couldn't be reached at all
         self.empty = empty         # it answered, but without any words: worth asking again
         self.refused = refused     # the service won't talk about this topic; it works otherwise
         self.status = status
@@ -85,7 +87,7 @@ def _post(url, data, headers, timeout):
     try:
         status, resp_headers, body = web.request("POST", url, data, all_headers, timeout=timeout)
     except web.WebError as e:
-        raise ProviderError("connection failed: %s" % e)
+        raise ProviderError("connection failed: %s" % e, offline=not e.reached)
     if status >= 400:
         retry_after = None
         try:
@@ -254,6 +256,14 @@ def is_busy(e):
     return e.status in BUSY_STATUSES
 
 
+def _another_model_may_work(e):
+    """False for what hits every model the same way: no connection, a bad key, a refused topic."""
+    if e.empty:
+        return True
+    bad_key = e.status in (401, 403) or (e.status == 400 and "key" in (e.body or "").lower())
+    return not (e.refused or e.offline or bad_key)
+
+
 def _list_models(prov):
     """Model ids this key can use, from the service itself (no hard-coded names to go stale)."""
     from simulka import web
@@ -308,50 +318,72 @@ def call_with_retries(prov, messages, json_mode=True, max_tokens=None, temperatu
             raise ProviderError("no words in the answer: %s" % text.strip()[:120], empty=True)
         return text
 
+    main = prov["model"]
     alt = _alt_model.get(name)
-    first = prov
-    if alt and alt[1] > time.time():
-        first = dict(prov, model=alt[0])
+    kept = alt[0] if alt and alt[1] > time.time() and alt[0] != main else None
+    kept_error = None                  # why the kept backup was given up in this call
+    model = kept or main
     last = None
     tokens = max_tokens
     for delay in [0.0] + list(RETRY_DELAYS):
-        if delay and not (last is not None and last.empty):
+        if delay and not last.empty and last is not kept_error:
             time.sleep(delay)
         try:
-            return ask(first, tokens)
+            return ask(dict(prov, model=model), tokens)
         except ProviderError as e:
+            again = last is not None and last.empty
             last = e
             if e.empty:
                 core.log_error("%s: %s, asking again" % (name, e))
                 # thinking models can use up the whole length before the first word
                 tokens = 2 * (max_tokens or prov.get("max_tokens", 800))
-                continue
+                if model == main or not again:
+                    continue
             if e.status == 429 and prov.get("one_at_a_time"):
                 continue  # another request is still running: wait and try the same model again
+            if model != main:
+                if not _another_model_may_work(e):
+                    raise
+                # SIM-052: back to the main model, which gets the tries that are left
+                core.log_error("%s: backup model %s failed: %s; asking %s" % (name, model, e, main))
+                if _alt_model.get(name) is alt:
+                    _alt_model.pop(name, None)
+                model, kept_error = main, e
+                continue
             if e.status in (402, 404, 429) and prov.get("fallback_models"):
                 break  # this model's limit is used up, or it's gone: go straight to the next model
+            if kept and e.status in (400, 404, 429) and _another_model_may_work(e):
+                break  # the other backups haven't been asked yet
             if not is_busy(e):
                 raise
     if prov.get("busy_fallback_models"):
-        backups = alternative_models(prov)
+        backups = alternative_models(prov, limit=3)
     elif prov.get("fallback_models"):
-        backups = [prov["model"]] + list(prov["fallback_models"])
+        backups = [main] + list(prov["fallback_models"])
     else:
         raise last
+    asked = model
+    if kept_error is not None:         # only a busy one may work by now: after the others
+        backups = [m for m in backups if m != kept] + [m for m in backups if m == kept and is_busy(kept_error)]
+    backups = [m for m in backups if m != asked]
+    if prov.get("busy_fallback_models"):
+        # after a kept backup that took too long, one less, or the player waits even longer
+        slow = kept_error is not None and kept_error.status is None and not kept_error.empty
+        backups = backups[:1 if slow else 2]
     for model in backups:
-        if model == first["model"]:
-            continue
         try:
             text = ask(dict(prov, model=model), tokens)
             if not last.empty:
                 _alt_model[name] = (model, time.time() + ALT_MODEL_KEEP)
             core.log_error("%s: %s %s, used %s instead" % (
-                name, first["model"], "gave empty answers" if last.empty else "was busy", model))
+                name, asked, "gave empty answers" if last.empty else "was busy", model))
             return text
         except ProviderError as e:
             core.log_error("%s: backup model %s failed: %s" % (name, model, e))
             if e.refused and not e.empty:
                 raise
+            if e.status in (402, 429) and prov.get("busy_fallback_models"):
+                continue               # only this backup's limit: what the main one said counts
             if not is_busy(e) and e.status not in (400, 404):
                 last = e
     _alt_model.pop(name, None)
@@ -387,25 +419,39 @@ class ProviderChain(object):
         self.cooldown_until = {}
         self.last_error = {}
         self.usage = None
+        self.usage_problem = False     # it's in the log already
 
     def _usage_path(self):
         return os.path.join(core.data_dir(), "usage.json")
 
     def _load_usage(self):
         if self.usage is None:
+            self.usage = {}
             try:
-                self.usage = _read_json(self._usage_path(), {})
-            except OSError:
-                self.usage = {}
+                saved = _read_json(self._usage_path(), {})
+                if saved:
+                    self.usage = {"day": saved["day"], "counts": {
+                        k: n for k, n in saved["counts"].items() if isinstance(n, int)}}
+            except Exception as e:
+                self._note_usage_problem(e)
         if self.usage.get("day") != time.strftime("%Y-%m-%d"):
             self.usage = {"day": time.strftime("%Y-%m-%d"), "counts": {}}
         return self.usage
 
+    def _note_usage_problem(self, e):
+        if not self.usage_problem:
+            self.usage_problem = True
+            core.log_error("usage.json can't be used; counting goes on without it: %s: %s" % (type(e).__name__, e))
+
     def _count(self, name):
+        """Whatever is wrong with the file, the AI's answer must still be shown (SIM-053)."""
         with _lock:
             usage = self._load_usage()
             usage["counts"][name] = usage["counts"].get(name, 0) + 1
-            _write_json(self._usage_path(), usage)
+            try:
+                _write_json(self._usage_path(), usage)
+            except Exception as e:
+                self._note_usage_problem(e)
 
     def _cool(self, name, err):
         if err.refused or err.empty:
@@ -1221,21 +1267,48 @@ def build_messages(req, pair, notes, language="English", recent_lines=14, though
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n".join(lines)}]
 
 
-def _plain_words(cleaned, data):
-    """For an answer that isn't the JSON object we asked for: its text, or "" when it's only
-    broken or cut-off JSON, which must never be shown to the player."""
-    if isinstance(data, list) or cleaned.startswith("{"):
+# Pieces of code in a text (SIM-054): code fences, our keys, and the start of a JSON object or list,
+# cut off or not. "[laughs]", "{sighs}" and smileys such as ":{" are normal text.
+_CODE = re.compile(r"""
+    ```
+  | actor_line
+  | Q (?:reply|response|text|mood|action|thought) \s* Q \s* :
+  | \{ \s* (?: [{}\[] | D \w | S \w+ S \s* (?: : | $ ) | S \w* $ )
+  | (?<! [:;=8'-] ) \{ \s* (?: D | \w+ \s* : | \w* $ )
+  | \[ \s* (?: \{ | \] )
+  | \[ \s* D [^"\u201c\u201d\u201e]* D \s* [,\]]
+  | \[ \s* S [^\[\]]*? S \s* [,\]]
+  | \[ \s* (?: D | S ) [^\]]* $
+  | \[ \s* (?: (?: -?[\d.]+ | true | false | null ) \s* , \s* )+ (?: -?[\d.]+ | true | false | null )? \s* (?: \] | $ )
+""".replace("Q", r"""\\?["'`\u201c\u201d\u201e\u2018\u2019\u201a\u00ab\u00bb]""")
+   .replace("D", r"""\\?["\u201c\u201d\u201e]""")
+   .replace("S", r"""\\?['\u2018\u2019\u201a]"""), re.X | re.I)
+
+
+def _plain_words(text, cleaned, data):
+    """For an answer that isn't the JSON object we asked for: its text, or "" when there's
+    broken or cut-off JSON in it, which must never be shown to the player."""
+    whole = cleaned if text.startswith("```") and text.endswith("```") else text
+    if isinstance(data, list) or cleaned.startswith("{") or _CODE.search(whole):
         return ""
     return cleaned
+
+
+def _value_words(value):
+    """The same for one value of a good JSON object."""
+    if isinstance(value, (dict, list)) or _CODE.search(str(value or "")):
+        return ""
+    return str(value or "").strip()
 
 
 def _has_words(text):
     return bool(text.strip(" .\u2026\"'\n\t"))
 
 
-def parse_reply(text, romance=False):
+def parse_reply(text, romance=False, said=""):
     """Pull the JSON object out of the model's answer; fall back to plain text.
-    "reply" is "" when the answer has none. romance: may these two flirt and kiss?"""
+    "reply" is "" when the answer has none, or code in it. romance: may these two flirt and kiss?
+    said: what the player typed; the AI repeats it, so code in it isn't the AI's mistake."""
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
     data = None
     try:
@@ -1248,11 +1321,14 @@ def parse_reply(text, romance=False):
             except ValueError:
                 data = None
     if not isinstance(data, dict):
-        return {"actor_line": "", "reply": _plain_words(cleaned, data).strip().strip('"'), "mood": "fine", "action": "none"}
-    reply = str(data.get("reply") or data.get("response") or data.get("text") or "").strip()
+        return {"actor_line": "", "reply": _plain_words(text.strip(), cleaned, data).strip().strip('"'), "mood": "fine", "action": "none"}
+    reply = _value_words(data.get("reply") or data.get("response") or data.get("text"))
+    actor_line = _value_words(data.get("actor_line"))
+    if data.get("actor_line") and not actor_line and str(data["actor_line"]).strip() and not _CODE.search(said):
+        reply = ""
     mood = str(data.get("mood") or "fine").strip().lower()
     action = str(data.get("action") or "none").strip().lower().replace(" ", "_").replace("-", "_")
-    return {"actor_line": str(data.get("actor_line") or "").strip(),
+    return {"actor_line": actor_line,
             "reply": reply,
             "mood": mood if mood in _moods(romance) else "fine",
             "action": action if action in _actions(romance) else "none"}
@@ -1365,9 +1441,9 @@ def parse_thought(text, romance=False):
             except ValueError:
                 data = None
     if not isinstance(data, dict):
-        thought, mood = _plain_words(cleaned, data), "fine"
+        thought, mood = _plain_words(text.strip(), cleaned, data), "fine"
     else:
-        thought = str(data.get("thought") or data.get("reply") or data.get("text") or "")
+        thought = _value_words(data.get("thought") or data.get("reply") or data.get("text"))
         mood = str(data.get("mood") or "fine").strip().lower()
     thought = thought.strip().strip('"\u201c\u201d\u00ab\u00bb').strip()
     return {"thought": thought, "mood": mood if mood in _moods(romance) else "fine"}
@@ -1406,14 +1482,15 @@ def chat(req):
     a, b = actor.get("id"), target.get("id")
     an, tn = actor.get("name", "?"), target.get("name", "?")
     pair = _or(None, get_pair, save_id, a, b)
+    said = (req.get("message") or "").strip()
     messages = build_messages(req, pair or {}, _or({}, get_notes, save_id), language=s.get("language") or "English",
                               thoughts=_or([], get_thoughts, save_id, b))
     try:
-        text, used = CHAIN.complete(provs, messages, usable=lambda x: _has_words(parse_reply(x)["reply"]))
+        text, used = CHAIN.complete(provs, messages, usable=lambda x: _has_words(parse_reply(x, said=said)["reply"]))
     except ProviderError as e:
         return {"ok": False, "error": str(e)}
-    out = parse_reply(text, req.get("romance"))
-    actor_line = (req.get("message") or "").strip() or out["actor_line"]
+    out = parse_reply(text, req.get("romance"), said)
+    actor_line = said or out["actor_line"]
     out.update({"ok": True, "provider": used, "actor_line": actor_line})
     lines = [{"who": an, "text": actor_line}] if actor_line else []
     lines.append({"who": tn, "text": out["reply"], "mood": out["mood"]})

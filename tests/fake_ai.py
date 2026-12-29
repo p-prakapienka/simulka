@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 # behaviour per provider path: "ok", "429day", "500", "401", "400json", "plain",
 # "503" (always overloaded), "503main" (only the default Gemini model is overloaded),
 # "429:<model>" (that model is over its per-minute limit), "403" (blocked from here),
+# "models:<model>=<code>,<model>=..." (each of these models answers with that error; "key", "refused" and "hang" too),
 # "402:<model>" (GigaChat: that model's free allowance is used up), "blacklist" (GigaChat's filter),
 # "say:<text>" (answers exactly that), "slow" (answers after a moment). GigaChat's login is the path "gigalogin".
 MAIN_MODEL = "gemini-3.1-flash-lite"
@@ -61,6 +62,20 @@ class FakeAI(BaseHTTPRequestHandler):
                 RUNNING["now"] -= 1
         if mode.startswith("429:") and body.get("model") == mode[4:]:
             return self._send(429, {"message": "API rate limit exceeded"})
+        if mode.startswith("models:"):
+            code = dict(m.split("=") for m in mode[len("models:"):].split(",")).get(body.get("model"))
+            if code == "key":
+                return self._send(400, {"error": {"message": "API key not valid. Please pass a valid API key."}})
+            if code == "refused":
+                return self._send(200, {"choices": [{"finish_reason": "blacklist", "message": {"content": "No."}}]})
+            if code == "empty":
+                return self._send(200, self._empty("nothing"))
+            if code == "hang":
+                return time.sleep(1)       # takes the question, then no answer in time
+            if code == "garbled":
+                return self._send(200, ["?"])
+            if code:
+                return self._send(int(code), {"error": {"message": "Quota exceeded: requests per day" if code == "429" else "x"}})
         if mode == "403":
             return self._send(403, {"message": "Forbidden"})
         if mode == "429day":
@@ -99,6 +114,8 @@ class FakeAI(BaseHTTPRequestHandler):
             return {"choices": []}
         if kind == "filter":
             return {"choices": [{"finish_reason": "content_filter", "index": 0}]}
+        if kind.startswith("say:"):
+            return {"choices": [{"finish_reason": "length", "message": {"role": "assistant", "content": kind[4:]}}]}
         content, reason = {"nothing": ("", "stop"), "null": (None, "stop"), "length": (None, "length"),
                            "blank": ('{"actor_line": "", "reply": "", "thought": " ", "mood": "happy"}', "stop"),
                            "dots": ('{"reply": "...", "thought": "\u2026"}', "stop"), "{}": ("{}", "stop"),
