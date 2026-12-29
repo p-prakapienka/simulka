@@ -372,9 +372,14 @@ def start_memory(actor_info, target_info):
         game.notify(t("name"), t(message))
 
     def forget():
-        game.show_ok_cancel(t("name"), t("forget_confirm", **n), t("forget_yes"), t("cancel"),
-                            on_ok=lambda: game.notify(t("name"), t("forgotten") if ai.reset_pair(sid, a, b)
-                                                      else t("nothing_forget")))
+        def really():
+            try:
+                message = "forgotten" if ai.reset_pair(sid, a, b) else "nothing_forget"
+            except OSError as e:
+                core.log_error("conversation not forgotten: %r" % (e,))
+                message = "memory_unreadable"
+            game.notify(t("name"), t(message))
+        game.show_ok_cancel(t("name"), t("forget_confirm", **n), t("forget_yes"), t("cancel"), on_ok=really)
 
     options = [(t("note_about", **n), note_sim), (t("note_world"), note_world)]
     if not on_self:

@@ -857,6 +857,41 @@ class ChatTests(Base):
         ai.clear_notes("slot1", "world")
         self.assertEqual(ai.get_notes("slot1")["world"], [])
 
+    def test_merge_after_forget(self):
+        """Also when the late lines are already in a summary; and a summary of unknown age doesn't count."""
+        def line(t):
+            return {"who": "A", "text": "at %d" % t, "t": t}
+        forgotten = {"summary": "", "log": [line(30)], "forgotten": 10.5}
+        for other, summary, times in (
+                ({"summary": "old", "log": [line(9), line(10), line(20)]}, "", [20, 30]),
+                ({"summary": "old", "since": 9, "log": [{"who": "A", "text": "no time"}, line(40)]}, "", [30, 40]),
+                ({"summary": "new", "since": 11, "log": [line(20)]}, "new", [20, 30]),
+                ({"summary": "new", "since": 11, "log": [line(40)]}, "new", [30, 40]),
+                ({"summary": "newer", "log": [line(10)], "forgotten": 10.5}, "newer", [10, 30]),
+                ({"summary": "", "log": [], "forgotten": 35}, "", [])):
+            for pair in ((forgotten, other), (other, forgotten)):
+                with self.subTest(other=other):
+                    out = ai._merge_pair(*pair)
+                    self.assertEqual((out["summary"], [x["t"] for x in out["log"]]), (summary, times))
+                    self.assertEqual(out["forgotten"], other.get("forgotten", 10.5))
+
+    def test_forgotten_talks_dont_take_a_place(self):
+        for n in range(3, 9):
+            ai.put_pair("slot1", "2", str(n), {"summary": "Talk %d" % n, "log": []})
+            os.utime(ai._pair_path("slot1", "2", str(n)), (n, n))
+        for n in (6, 7, 8):
+            self.assertTrue(ai.reset_pair("slot1", "2", str(n)))
+        self.assertEqual([talk[0] for talk in ai.recent_talks("slot1", "2")], ["Talk 5", "Talk 4", "Talk 3"])
+
+    def test_forget_damaged_or_missing(self):
+        self.assertFalse(ai.reset_pair("slot1", "1", "2"))
+        self.assertFalse(ai._has_memory(ai._save_dir("slot1")))     # it may still get lost memory back
+        for raw in ("{oops", "[]"):
+            ai.put_pair("slot1", "1", "2", {})
+            core.write_text(ai._pair_path("slot1", "1", "2"), raw)
+            self.assertTrue(ai.reset_pair("slot1", "1", "2"))
+            self.assertEqual(ai.get_pair("slot1", "1", "2")["log"], [])
+
     def test_language_setting_reaches_prompt(self):
         settings.set_value("language", "Russian")
         ai.chat(chat_request())

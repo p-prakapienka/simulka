@@ -557,12 +557,29 @@ def put_pair(save_id, a, b, data):
 
 
 def reset_pair(save_id, a, b):
+    """Forget the conversation. False if there was none. Raises OSError if that's not possible now.
+    The file stays, empty, with the time of the Forget: without it the memory would look lost, and
+    older copies of the conversation would come back (SIM-048, see _merge_pair)."""
     with _lock:
-        p = _pair_path(save_id, a, b)
-        if os.path.exists(p):
-            os.remove(p)
-            return True
-        return False
+        folder = _save_dir(save_id)
+        if _is_waiting(folder) or _is_owed(folder):
+            _catch_up()
+            folder = _save_dir(save_id)
+        path = _pair_path(save_id, a, b)
+        waiting = _is_waiting(folder)              # the conversation may still have to come
+        data = _read_json(path, None)
+        if data is None and not waiting and not os.path.exists(path):
+            return False
+        if not isinstance(data, dict):
+            data = {"summary": "?", "log": []}     # damaged, or not here yet: nobody knows what was said
+        now = max([time.time(), data.get("forgotten") or 0] + [line.get("t") or 0 for line in data.get("log", [])])
+        owed = _is_owed(folder)
+        if owed:                                   # another save still has to copy it as it is now
+            _start_over(save_id, {os.path.basename(folder): None})
+        put_pair(save_id, a, b, {"summary": "", "log": [], "forgotten": now})
+        if owed:
+            _catch_up()
+        return bool(waiting or data.get("summary") or data.get("log"))
 
 
 def undo_pair(save_id, a, b):
@@ -594,15 +611,36 @@ def _merge_notes(older, newer):
     return out
 
 
+def _after_forget(data, forgotten):
+    """What this copy of a conversation has from after the Forget, which another copy knows about."""
+    if (data.get("forgotten") or 0) >= forgotten:
+        return data
+    kept = dict(data, log=[line for line in data.get("log", []) if (line.get("t") or 0) > forgotten])
+    if (data.get("since") or 0) <= forgotten:      # "since": the oldest line in the summary, if known
+        kept["summary"] = ""
+    return kept
+
+
 def _merge_pair(one, two):
-    """Two copies of the same two Sims' conversation: every line once, in the order they were said."""
+    """Two copies of the same two Sims' conversation: every line once, in the order they were said.
+    Nothing from before the last Forget in either of them."""
+    forgotten = max(one.get("forgotten") or 0, two.get("forgotten") or 0)
+    one, two = _after_forget(one, forgotten), _after_forget(two, forgotten)
+
     def last(data):
         return max([line.get("t") or 0 for line in data.get("log", [])] or [0])
     older, newer = sorted((one, two), key=last)
     log = list(older.get("log", []))
     log += [line for line in newer.get("log", []) if line not in log]
     log.sort(key=lambda line: line.get("t") or 0)
-    return dict(older, **dict(newer, log=log, summary=newer.get("summary") or older.get("summary") or ""))
+    told = newer if newer.get("summary") else older
+    out = dict(older, **dict(newer, log=log, summary=told.get("summary") or ""))
+    out.pop("since", None)
+    if told.get("since"):
+        out["since"] = told["since"]
+    if forgotten:
+        out["forgotten"] = forgotten
+    return out
 
 
 def _merge_memory(src, dst):
@@ -1064,10 +1102,12 @@ def recent_talks(save_id, sim_id, pairs=3, lines=4):
                 path = os.path.join(folder, name)
                 found.append((os.path.getmtime(path), path))
         out = []
-        for _, path in sorted(found, reverse=True)[:pairs]:
+        for _, path in sorted(found, reverse=True):
+            if len(out) == pairs:
+                break
             pair = _or(None, _read_json, path, {"summary": "", "log": []})
-            if pair is None:
-                continue
+            if pair is None or not (pair.get("summary") or pair.get("log")):
+                continue                           # can't be read, or forgotten
             out.append((pair.get("summary") or "",
                         ["%s: %s" % (e.get("who"), e.get("text")) for e in pair.get("log", [])[-lines:]]))
         return out
@@ -1229,6 +1269,51 @@ def _summarize(provs, pair, an, tn, old_entries):
     return text.strip()
 
 
+def _add_lines(save_id, a, b, lines):
+    """Add to what is remembered now: it may have changed while the AI was answering (SIM-047)."""
+    with _lock:
+        pair = get_pair(save_id, a, b)
+        stamp = max(time.time(), (pair.get("forgotten") or 0) + 0.001)
+        pair["log"] += [dict(line, t=stamp) for line in lines]
+        put_pair(save_id, a, b, pair)
+
+
+_shortening = set()                # conversations that the AI is summarizing now
+
+
+def _shorten(provs, save_id, a, b, an, tn, limit):
+    """When the conversation is longer than the limit, put all but its last 10 lines into the summary.
+    The AI needs seconds for that, so the lock is free meanwhile, and the summary only counts
+    if the lines in it are all still there afterwards."""
+    key = (str(save_id),) + tuple(sorted((str(a), str(b))))
+    with _lock:
+        pair = get_pair(save_id, a, b)
+        if len(pair["log"]) <= limit or key in _shortening:
+            return
+        _shortening.add(key)
+    try:
+        old = pair["log"][:-10]
+        try:
+            summary = _summarize(provs, pair, an, tn, old)
+        except Exception as e:
+            core.log_error("summary failed: %r" % (e,))
+            summary, old = None, pair["log"][:-limit]
+        with _lock:
+            now = get_pair(save_id, a, b)
+            if now.get("summary") != pair.get("summary") or now["log"][:len(old)] != old:
+                return                             # undone or forgotten meanwhile: another time
+            if summary is None:
+                now["log"] = now["log"][min(len(old), max(0, len(now["log"]) - limit)):]
+            else:
+                if not now.get("summary"):
+                    now["since"] = min(line.get("t") or 0 for line in old)
+                now.update(summary=summary, log=now["log"][len(old):])
+            put_pair(save_id, a, b, now)
+    finally:
+        with _lock:
+            _shortening.discard(key)
+
+
 def build_thought_messages(req, notes, talks, thoughts, language="English"):
     """SIM-019: one short inner thought of a Sim, from their mood, feelings, traits, family,
     the player's notes and their recent conversations."""
@@ -1330,27 +1415,15 @@ def chat(req):
     out = parse_reply(text, req.get("romance"))
     actor_line = (req.get("message") or "").strip() or out["actor_line"]
     out.update({"ok": True, "provider": used, "actor_line": actor_line})
-    if pair is None:
-        pair = _or(None, get_pair, save_id, a, b)      # perhaps it can be read by now
-    if pair is None:
-        return out                                     # the player still sees the answer
-    stamp = int(time.time())
-    if actor_line:
-        pair["log"].append({"who": an, "text": actor_line, "t": stamp})
-    pair["log"].append({"who": tn, "text": out["reply"], "t": stamp, "mood": out["mood"]})
+    lines = [{"who": an, "text": actor_line}] if actor_line else []
+    lines.append({"who": tn, "text": out["reply"], "mood": out["mood"]})
     try:
         limit = max(12, int(s.get("memory_lines") or 30))
     except ValueError:
         limit = 30
-    if len(pair["log"]) > limit:
-        try:
-            pair["summary"] = _summarize(provs, pair, an, tn, pair["log"][:-10])
-            pair["log"] = pair["log"][-10:]
-        except Exception as e:
-            core.log_error("summary failed: %r" % (e,))
-            pair["log"] = pair["log"][-limit:]
-    try:
-        put_pair(save_id, a, b, pair)
+    try:                                               # whatever goes wrong, the player sees the answer
+        _add_lines(save_id, a, b, lines)
+        _shorten(provs, save_id, a, b, an, tn, limit)
     except Exception as e:
         core.log_error("conversation not remembered: %r" % (e,))
     return out
