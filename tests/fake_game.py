@@ -9,8 +9,11 @@ import enum
 import functools
 import sys
 import collections
+import struct
 import types
 import weakref
+import xml.etree.ElementTree as ElementTree
+import zlib
 
 COMMANDS = {}
 SHOWN = []      # every dialog/notification shown, in order
@@ -88,6 +91,102 @@ _mod("sims4.utils", flexmethod=flexmethod, classproperty=classproperty)
 _mod("sims4.localization", LocalizationHelperTuning=types.SimpleNamespace(
     get_raw_text=RawText, get_comma_separated_list=_comma_list, get_new_line_separated_strings=_new_lines,
     get_name_value_pair=lambda name, value, comma_override=False: LocalizedText("%s: %s" % (name, value))))
+
+
+# ---------------------------------------------------------------- packages in the Mods folder
+# The game reads a menu category twice: its Python from the tuning (sims4/tuning/instance_manager.py),
+# its interface from the SimData, with the name from the string table of the game's language.
+PIE_MENU_CATEGORY = 65657188    # sims4/resources.py
+CATEGORIES = {}     # id -> class, what Python knows
+CATEGORY_DATA = {}  # id -> {column: value}, what the interface knows
+STRINGS = {}        # (locale, key) -> text
+LOCALE = [0]        # the language the game runs in (0 = English, 0x12 = Russian)
+FLAT_CLICKS = [False]   # True only on the code before SIM-057 (verify.sh): click("Group > x") finds "Group: x"
+
+
+def package_resources(data):
+    """{(type, group, instance): bytes} of a .package."""
+    assert data[:8] == b"DBPF\x02\0\0\0", "not a package"
+    count, size, pos = (struct.unpack_from("<I", data, o)[0] for o in (36, 44, 64))
+    assert size == 4 + 32 * count and data[pos:pos + 4] == bytes(4), "the game doesn't start"
+    # every other header field is 0 in packages the game loads, except 3 at byte 60
+    fields = {o: struct.unpack_from("<I", data, o)[0] for o in range(8, 96, 4)}
+    assert fields.pop(8) == 1 and fields.pop(60) == 3, "unknown package version"
+    assert not any(v for o, v in fields.items() if o not in (36, 44, 64)), "unknown header field"
+    assert pos + size == len(data), "the index isn't at the end"
+    out, end = {}, 96
+    for n in range(count):
+        t, g, hi, lo, at, packed, full, how, committed = struct.unpack_from("<7IHH", data, pos + 4 + 32 * n)
+        assert (how, committed, packed >> 31, at) == (0x5A42, 1, 1, end)
+        end = at + (packed & 0x7FFFFFFF)
+        assert end <= pos
+        body = zlib.decompress(data[at:end])
+        assert len(body) == full and (t, g, hi << 32 | lo) not in out
+        out[t, g, hi << 32 | lo] = body
+    return out
+
+
+def read_simdata(data):
+    """(name, schema name, schema hash, {column: value}) of a SimData with one row."""
+    def i32(at):
+        return struct.unpack_from("<i", data, at)[0]
+
+    def text(at):
+        at += i32(at)
+        return data[at:data.index(b"\0", at)].decode("ascii")
+
+    assert data[:8] == b"DATA\x01\x01\0\0"
+    table, schema = 8 + i32(8), 16 + i32(16)
+    assert (i32(12), i32(20), i32(table + 24)) == (1, 1, 1) and table + 8 + i32(table + 8) == schema
+    row, columns, values = table + 20 + i32(table + 20), schema + 16 + i32(schema + 16), {}
+    assert row % 16 == 0 and schema % 16 == 0 and i32(table + 16) == i32(schema + 12)
+    align = {0: 1, 6: 4, 8: 8, 14: 4, 18: 8, 19: 8, 20: 4}
+    layouts = {0: "<?", 6: "<i", 8: "<q", 14: "<iI", 18: "<Q", 19: "<QII", 20: "<I"}
+    hashes = []
+    for n in range(i32(schema + 20)):
+        at = columns + 20 * n
+        name_hash, kind, _, offset = struct.unpack_from("<IHHI", data, at + 4)
+        hashes.append(name_hash)
+        assert offset % align[kind] == 0 and offset < i32(schema + 12)
+        value = struct.unpack_from(layouts[kind], data, row + offset)
+        values[text(at)] = value[0] if len(value) == 1 else value
+    assert hashes == sorted(hashes), "the game looks columns up by their hash"
+    return text(table), text(schema), struct.unpack_from("<I", data, schema + 8)[0], values
+
+
+def read_strings(data):
+    """{key: text} of a string table."""
+    assert data[:7] == b"STBL\x05\0\0"
+    out, at = {}, 21
+    for _ in range(struct.unpack_from("<Q", data, 7)[0]):
+        key, _, size = struct.unpack_from("<IBH", data, at)
+        out[key] = data[at + 7:at + 7 + size].decode("utf-8")
+        at += 7 + size
+    assert at == len(data)
+    assert struct.unpack_from("<I", data, 17)[0] == sum(len(t.encode("utf-8")) + 1 for t in out.values())
+    return out
+
+
+def start_game(*packages, **kwargs):
+    """The game starts with these packages in Mods. locale=: the language it runs in."""
+    CATEGORIES.clear()
+    CATEGORY_DATA.clear()
+    STRINGS.clear()
+    LOCALE[0] = kwargs.get("locale", 0)
+    for package in packages:
+        for (kind, group, instance), data in package_resources(package).items():
+            if kind == PIE_MENU_CATEGORY:
+                root = ElementTree.fromstring(data)
+                assert (root.get("c"), root.get("m")) == ("PieMenuCategory", "interactions.pie_menu_category")
+                CATEGORIES[instance] = type(root.get("n"), (), {"guid64": instance, "_parent": None})
+            elif kind == 0x545AC67A and group == 0x00E9D967:
+                CATEGORY_DATA[instance] = read_simdata(data)[3]
+            elif kind == 0x220557DA:
+                STRINGS.update({(instance >> 56, key): text for key, text in read_strings(data).items()})
+
+
+_mod("sims4.resources", Types=types.SimpleNamespace(PIE_MENU_CATEGORY=PIE_MENU_CATEGORY))
+_MANAGERS = {PIE_MENU_CATEGORY: types.SimpleNamespace(get=lambda key: CATEGORIES.get(key))}
 
 
 # ---------------------------------------------------------------- ui
@@ -439,6 +538,7 @@ class InteractionContext:
 
 class SuperInteraction:
     INSTANCE_SUBCLASSES_ONLY = True
+    category = None
 
     def __init__(self, sim, target):
         self.sim, self.target = sim, target
@@ -666,6 +766,7 @@ _now = types.SimpleNamespace(hour=lambda: 18, minute=lambda: 5, day=lambda: 2)
 SAVE_SLOT = [7]   # 0 = a new game that hasn't been saved yet
 HOUSEHOLD = [10]  # the household the player controls in the loaded game
 _mod("services",
+     get_instance_manager=_MANAGERS.__getitem__,     # services/__init__.py: a KeyError for an unknown type
      active_sim_info=lambda: ALEX,
      active_household_id=lambda: HOUSEHOLD[0],
      active_household=lambda: types.SimpleNamespace(sim_info_gen=lambda: iter([ALEX, DOG])),
@@ -713,16 +814,42 @@ def pie_menu(actor_info, target_info, source=InteractionSource.PIE_MENU):
     return shown
 
 
+def menu(actor_info, target_info, **kw):
+    """What the player sees: {group name, or None for the first circle: {option: affordance}}.
+    Like the game's interface, it only knows the categories that came in a package, as SimData."""
+    shown = {}
+    for aff in pie_menu(actor_info, target_info, **kw):
+        if not hasattr(aff, "get_name"):
+            continue
+        # interactions/choices.py _add_menu_item, then server_commands/interaction_commands.py
+        category, group = aff.get_pie_menu_category(), None
+        name = aff.get_name(target_info.sim, InteractionContext(actor_info.sim, InteractionSource.PIE_MENU))
+        if category is not None:
+            assert category.guid64 in CATEGORY_DATA, "the menu is broken: unknown category"
+            group = STRINGS.get((LOCALE[0], CATEGORY_DATA[category.guid64]["_display_name"]))
+            assert group, "the menu is broken: a category without a name"
+        options = shown.setdefault(group, {})
+        assert name not in options
+        options[name] = aff
+    return shown
+
+
+def _menu_paths(actor_info, target_info, **kw):
+    return {(group + " > " if group else "") + name: aff
+            for group, options in menu(actor_info, target_info, **kw).items() for name, aff in options.items()}
+
+
 def menu_labels(actor_info, target_info, **kw):
-    return [a.get_name() for a in pie_menu(actor_info, target_info, **kw) if hasattr(a, "get_name")]
+    """The options with the group they are in: "Simulka AI > Talk..."."""
+    return list(_menu_paths(actor_info, target_info, **kw))
 
 
 def click(actor_info, target_info, label):
-    for aff in pie_menu(actor_info, target_info):
-        if hasattr(aff, "get_name") and aff.get_name() == label:
-            inst = aff(actor_info.sim, target_info.sim)
-            return inst._run_interaction_gen(timeline=None)
-    raise AssertionError("no menu option %r in %r" % (label, menu_labels(actor_info, target_info)))
+    paths = _menu_paths(actor_info, target_info)
+    aff = paths.get(label) or (paths.get(label.replace(" > ", ": ", 1)) if FLAT_CLICKS[0] else None)
+    if aff is None:
+        raise AssertionError("no menu option %r in %r" % (label, menu_labels(actor_info, target_info)))
+    return aff(actor_info.sim, target_info.sim)._run_interaction_gen(timeline=None)
 
 
 def phone(actor_info):

@@ -51,7 +51,7 @@ OLD_MODELS = {
 TEMPLATE = """# ================================================================
 #  Simulka AI settings
 # ================================================================
-#  Easiest: in the game, click your Sim > Simulka AI: Settings.
+#  Easiest: in the game, click your Sim > Simulka AI > Settings.
 #  Or paste your key here right after the = sign, on the same line,
 #  and save the file. Changes apply to the next conversation.
 #  Keep this file private: your keys are like passwords.

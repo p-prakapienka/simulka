@@ -15,7 +15,7 @@ Nothing to install besides the mod. Player instructions: `docs/INSTALL_EN.md`,
 
 | Path | What |
 |---|---|
-| `mod/simulka/interactions.py` | Click-menu options on Sims (built in Python, added via `super_affordances`) |
+| `mod/simulka/interactions.py` | Click-menu options on Sims (built in Python, added via `super_affordances`), in the "Simulka AI" group if `Simulka_Menu.package` is loaded, else one by one |
 | `mod/simulka/flows.py` | What each menu option does: text boxes, replies, settings, onboarding |
 | `mod/simulka/texts.py` | Interface text, English and Russian |
 | `mod/simulka/commands.py` | Cheat-console backup (`chat`, `chat.settings`, `chat.status`, `chat.menu`) |
@@ -34,6 +34,7 @@ Nothing to install besides the mod. Player instructions: `docs/INSTALL_EN.md`,
 | `tests/` | Fake AI server + fake game modules modelled on the decompiled game code |
 | `mod/simulka/migrate.py` | First start after the rename: copies keys and memories from an old `Mods/SimChatter` folder |
 | `mod/simulka/version.py` | Version number: raise `VERSION` for every download |
+| `tools/menu_package.py` | Makes `Simulka_Menu.package`, the "Simulka AI" group in the click menu, for the download (see `ui/README.md`) |
 | `tools/build_mod.py` | Builds `dist/Simulka_v<version>.zip` (player download only) |
 
 Code in `mod/` must stay Python 3.7 compatible (the game's Python); the build checks syntax.
@@ -70,3 +71,5 @@ The version label inside the mod reads `<version> (build <run>, <commit>, <date>
 * The exact game API calls in `game.py` (all wrapped so a failure only loses that piece of context).
 * The click menu: built the way github.com/monjar/sims4-ttrpg-mod documents as working in the
   current game; dialogs follow the game's ui_dialog code and the Sims 4 Community Library.
+* The "Simulka AI" group in that menu (`Simulka_Menu.package`): its files match what S4TK writes, but
+  nobody has seen it in the game yet.

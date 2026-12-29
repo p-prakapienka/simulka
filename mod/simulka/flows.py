@@ -188,7 +188,7 @@ def show_thought(sim_info, quiet=False):
 
 
 def start_thought(actor_info, target_info):
-    """Menu: Simulka AI: Thoughts, on any Sim."""
+    """Menu: Simulka AI > Thoughts, on any Sim."""
     if not has_ai():
         return need_key(actor_info)
     show_thought(target_info)
