@@ -1374,6 +1374,90 @@ class PlayTests(unittest.TestCase):
         self.restart()
         self.assertNotIn("pushed aside", self.notes())
 
+    def delete_everything(self, save):
+        ai.clear_notes(save, "2")
+        ai.reset_pair(save, "1", "2")
+
+    def test_deleted_memory_stays_deleted_in_the_autosave_slot(self):
+        """A new game's first save, then everything is deleted and saved again."""
+        for main in ("5", "95"):                               # named before and after the autosave slot
+            for load in (main, "90"):
+                with self.subTest(main=main, load=load):
+                    self.fresh_memory()
+                    self.play(0)
+                    self.note("deleted one")
+                    ai.put_pair("household_10", "1", "2", {"summary": "They met.", "log": []})
+                    g.save_game(int(main), auto_save_slot=90)
+                    self.assertIn("deleted one", self.notes())
+                    self.delete_everything(main)
+                    self.note("fresh")
+                    g.save_game(int(main), auto_save_slot=90)
+                    self.restart()
+                    self.play(int(load))
+                    self.notes()
+                    self.assertEqual(ai.get_notes(load)["sims"], {"2": ["fresh"]})
+                    self.assertFalse(ai.get_pair(load, "1", "2")["summary"])
+
+    def test_old_folders_come_back_but_not_what_this_version_puts_aside(self):
+        """Also when a new game is saved before recover.json exists, and when an old spare's name is used again."""
+        self.fresh_memory()
+        ai.add_note("60_replaced", "2", "pushed aside")
+        ai.add_note("household_97", "2", "stuck")
+        ai.add_note("90_replaced", "1002", "another game")
+        self.play(0)
+        self.note("deleted one")
+        for _ in range(2):
+            g.save_game(5, auto_save_slot=90)
+        self.delete_everything("5")
+        self.note("fresh")
+        g.save_game(5, auto_save_slot=90)                      # save_90_replaced now has the deleted note
+        self.assertEqual(ai.get_notes("90_replaced")["sims"], {"2": ["deleted one"]})
+        self.restart()
+        self.play(90)
+        body = self.notes()
+        self.assertIn("- fresh", body)
+        self.assertIn("- stuck", body)
+        self.assertNotIn("deleted one", body)
+        self.restart()
+        self.play(60)
+        self.assertIn("- pushed aside", self.notes())
+
+    def test_deleted_memory_stays_deleted_in_every_slot(self):
+        """Several autosaves, "Save As" and a second new game, with each state recover.json can be in."""
+        for listed in (None, b"[]", b'["save_household_10", "save_90_replaced"]', b"{oops", b"", b"\0" * 9):
+            for main in (5, 95):                               # named before and after the autosave slots
+                with self.subTest(listed=listed, main=main):
+                    self.fresh_memory()
+                    if listed is not None:
+                        os.makedirs(self.folder(""))
+                        with open(self.folder("recover.json"), "wb") as fh:
+                            fh.write(listed)
+                    slots = {}
+                    for game_no, household, slot in ((0, 10, main), (1, 20, 60)):
+                        me, mia = str(1 + 1000 * game_no), str(2 + 1000 * game_no)
+                        self.restart()
+                        self.play(0, household, game_no)
+                        self.note("deleted one")
+                        ai.put_pair("household_%d" % household, me, mia, {"summary": "They met.", "log": []})
+                        ai.add_thought("household_%d" % household, mia, "a thought")
+                        for auto in (90, 91):
+                            g.save_game(slot, auto_save_slot=auto)
+                        self.notes()
+                        ai.clear_notes(str(slot), mia)
+                        ai.reset_pair(str(slot), me, mia)
+                        self.note("fresh")
+                        for auto in (90, 91):
+                            g.save_game(slot + 1, auto_save_slot=auto)      # "Save As"
+                        slots.update({s: (household, game_no) for s in (slot, slot + 1, 90, 91)})
+                    for slot, (household, game_no) in sorted(slots.items()):
+                        self.restart()
+                        self.play(slot, household, game_no)
+                        self.notes()
+                        me, mia = str(1 + 1000 * game_no), str(2 + 1000 * game_no)
+                        self.assertEqual(ai.get_notes(slot)["sims"], {mia: ["fresh"]}, slot)
+                        self.assertFalse(ai.get_pair(slot, me, mia)["summary"], slot)
+                        self.assertEqual(ai.get_thoughts(slot, mia), ["a thought"], slot)
+
     def test_save_hook_goes_around_another_mods_wrapper(self):
         """28 December: another mod's plain function around save_game_gen; ours wasn't installed."""
         from services.persistence_service import PersistenceService

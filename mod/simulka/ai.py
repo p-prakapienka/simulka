@@ -633,6 +633,29 @@ def _copy_file(src, dst):
     core.patiently(copy)
 
 
+def _leftovers():
+    """The folders that recover_memory may still use, from recover.json. It's written the first time."""
+    root = os.path.join(core.data_dir(), "memory")
+    list_path = os.path.join(root, "recover.json")
+    left = _read_json(list_path, None)
+    if left is None:
+        left = sorted(n for n in os.listdir(root) if n.startswith("save_")
+                      and (n.endswith("_replaced") or n.startswith("save_" + UNSAVED_PREFIX)))
+        _write_json(list_path, left)
+    return left
+
+
+def _not_a_leftover(folder):
+    """Call before this version puts memory aside: the list of old folders must exist by then, and
+    must not have this name on it, or notes deleted later would come back."""
+    try:
+        left, name = _leftovers(), os.path.basename(folder)
+        if name in left:
+            _write_json(os.path.join(os.path.dirname(folder), "recover.json"), [n for n in left if n != name])
+    except OSError as e:
+        core.log_error("recover.json can't be updated right now: %r" % (e,))
+
+
 def _retire(folder, save_id):
     """This memory now lives in a save: keep the folder under a name nothing reads. The name can be
     taken (the same household again), and Windows then refuses to rename (SIM-042)."""
@@ -642,6 +665,7 @@ def _retire(folder, save_id):
     name, n = base, 2
     while os.path.exists(name):
         name, n = "%s_%d" % (base, n), n + 1
+    _not_a_leftover(folder)
     core.patiently(lambda: os.rename(folder, name))
 
 
@@ -840,6 +864,7 @@ def _set_aside(folder, spare):
     if not _has_memory(folder):
         shutil.rmtree(folder)
         return
+    _not_a_leftover(spare)
     if os.path.isdir(spare):
         shutil.rmtree(spare)
     core.patiently(lambda: os.rename(folder, spare))
@@ -945,11 +970,7 @@ def recover_memory(save_id, sim_ids):
         if not os.path.isdir(root):
             return False
         list_path = os.path.join(root, "recover.json")
-        left = _read_json(list_path, None)
-        if left is None:
-            left = sorted(n for n in os.listdir(root) if n.startswith("save_")
-                          and (n.endswith("_replaced") or n.startswith("save_" + UNSAVED_PREFIX)))
-            _write_json(list_path, left)
+        left = _leftovers()
         ids = set(str(i) for i in sim_ids)
         dst = _save_dir(save_id)
         used = []
