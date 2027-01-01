@@ -53,6 +53,18 @@ def sim_instance(sim_info):
     return _try(lambda: sim_info.get_sim_instance())
 
 
+def in_loaded_game(sim_info):
+    """Does this Sim belong to the game that is loaded now? The game keeps the same object while Sims
+    travel and when it is saved (Save As too), and makes new ones when a save is loaded.
+    No if that can't be found out."""
+    try:
+        import services
+        return services.sim_info_manager().get(sim_info.sim_id) is sim_info
+    except Exception as e:
+        core.log_error("can't tell if a Sim is in this game: %r" % (e,))
+        return False
+
+
 def is_human(sim_info):
     return bool(_try(lambda: sim_info.is_human, True))
 
@@ -610,7 +622,14 @@ def notify(title, text, sim_info=None, speech=False, owner=None, button=None):
                 owner or sim_info or active_sim_info(), text=_factory(text), title=_factory(title))
         if button:
             _add_button(dialog, *button)
-        _show(dialog, sim_info)
+        try:
+            _show(dialog, sim_info)
+        except Exception as e:
+            if not button:
+                raise
+            core.log_error("message with a button failed, retrying without: %r" % (e,))
+            dialog.set_responses(())
+            _show(dialog, sim_info)
     except Exception as e:
         core.log_error("notify failed: %r" % (e,))
 

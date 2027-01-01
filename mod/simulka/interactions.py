@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 # Simulka: the options in the menu you get when you click a Sim, and the one in the phone.
 #
-# Built without game tuning files: the interaction classes are made in Python
+# The interaction classes are made in Python, without game tuning files,
 # after a lot has loaded, and added to the Sims' menus by wrapping the game's
-# super_affordances() method. Approach learned from the TTRPG mod
+# super_affordances() method. Only the group they sit in is a game file: Simulka_Menu.package. Approach learned from the TTRPG mod
 # (github.com/monjar/sims4-ttrpg-mod, docs/dev-guide.md), which tested it in
 # the current game:
 #   * use SuperInteraction with immediate=True (ImmediateSuperInteraction never
@@ -18,6 +18,30 @@ _wrapper = []
 _phone_class = []
 _phone_wrapper = []
 _phone_noted = []
+_group_noted = []
+
+# SIM-057: the "Simulka AI" group in the menu, one for each language. They come from
+# Simulka_Menu.package, made by tools/menu_package.py; the ids must be the same there.
+GROUPS = {"en": 0x98FD5D2B6B91921B, "ru": 0x98FD462B6B916B15}
+
+
+def menu_group():
+    """The group our options go into, or None: then they are in the menu one by one, with full names.
+    Only a group the game has loaded may be used: the interface can't show one it doesn't know."""
+    try:
+        import services
+        import sims4.resources
+        manager = services.get_instance_manager(sims4.resources.Types.PIE_MENU_CATEGORY)
+        group = manager.get(GROUPS[texts.language()])
+        if group is not None:
+            return group
+        problem = "not loaded; is Simulka_Menu.package next to Simulka.ts4script?"
+    except Exception as e:
+        problem = "%r" % (e,)
+    if not _group_noted:
+        _group_noted.append(True)
+        core.log_error("menu: no Simulka AI group, so the options are shown one by one: " + problem)
+    return None
 
 
 def _build_classes():
@@ -37,6 +61,7 @@ def _build_classes():
         MENU_KEY = ""
         ON_SELF = False      # True: only on the Sim you control; None: on every Sim
         HUMANS_ONLY = True
+        IN_GROUP = True      # inside "Simulka AI" in the menu, if that is loaded
 
         @classproperty
         def immediate(cls):
@@ -44,7 +69,14 @@ def _build_classes():
 
         @classmethod
         def get_name(cls, *args, **kwargs):
-            return LocalizationHelperTuning.get_raw_text(texts.t(cls.MENU_KEY))
+            name = texts.t(cls.MENU_KEY)
+            if cls.IN_GROUP and menu_group() is not None:
+                name = name.replace(texts.t("name") + ": ", "", 1)   # the group already says it
+            return LocalizationHelperTuning.get_raw_text(name)
+
+        @classmethod
+        def get_pie_menu_category(cls, *args, **kwargs):
+            return menu_group()
 
         @classmethod
         def _test(cls, target, context, **kwargs):
@@ -132,6 +164,7 @@ def _build_classes():
         guid64 = 0x53696D756C6B6107
         MENU_KEY = "menu_text"
         ON_SELF = True   # SIM-020: only in the phone, which the Sim you control uses
+        IN_GROUP = False
         phone_category = None
         phone_notification_tests = None
         phone_notification_control_override = False

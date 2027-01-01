@@ -77,3 +77,20 @@ and the game calls stubbed, and run that in Ruffle.
    game refuses to start.
 5. Built the same way from the same inputs, the package comes out byte-identical. That's a
    good check after rebuilding.
+
+# Simulka_Menu.package: the "Simulka AI" group in the click menu (SIM-057)
+
+Not in this folder: `tools/menu_package.py` makes it during the build, always with the same bytes.
+To look at one: `python tools/menu_package.py out.package`.
+
+The game's interface looks a menu category up in its own data, by the id Python sends. So a category
+made in Python alone breaks the menu, and one without SimData does too. The package holds two
+categories, "Simulka AI" and "Симулька AI", because the name follows the mod's language, not the game's.
+Each is tuning + SimData with the same id and the same values. String tables for all 18 languages of
+the game hold both names.
+
+`interactions.menu_group` picks the category when the menu is built, and only uses one the game has
+loaded. Without the package the options are in the menu one by one, with "Simulka AI: " in front, and
+`errors.log` says so once. The ids are in `interactions.GROUPS` too; a test checks that they match.
+
+If a game update adds a column to its `PieMenuCategory` SimData, change the columns and the schema hash in `tools/menu_package.py`.

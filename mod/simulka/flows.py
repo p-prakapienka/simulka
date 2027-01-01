@@ -76,14 +76,28 @@ def gesture_line(target_info, resp, nearby=True):
 
 
 def post_to_wall(actor_info, target_info, resp, nearby=True):
-    """Both lines also go to the notification wall (top right), each with the speaker's portrait."""
+    """Both lines also go to the notification wall (top right), each with the speaker's portrait.
+    The answer has a button to go on talking (SIM-058)."""
     if resp.get("actor_line"):
         game.notify(game.full_name(actor_info), resp["actor_line"], sim_info=actor_info, speech=True)
     text = resp.get("reply", "...")
     gesture = gesture_line(target_info, resp, nearby)
     if gesture:
         text += "\n" + gesture
-    game.notify(game.full_name(target_info), text, sim_info=target_info, speech=True)
+    game.notify(game.full_name(target_info), text, sim_info=target_info, speech=True, owner=actor_info,
+                button=(t("text_reply"), lambda: talk_again(actor_info, target_info, nearby)))
+
+
+def talk_again(actor_info, target_info, nearby=True):
+    """SIM-058: the Reply button on a spoken answer: the Talk box for the same two Sims, whoever the
+    player controls now. The message can be old. Not if another game was loaded since: the text would
+    end up in that game's memory. Not if one of them has left: the menu couldn't offer Talk either.
+    nearby=False (only the chat command, for a Sim who is elsewhere) goes on in the same way."""
+    for sim_info in (target_info, actor_info):
+        if not game.in_loaded_game(sim_info) or (nearby and game.sim_instance(sim_info) is None):
+            game.notify(t("name"), t("talk_not_here", name=sim_info.first_name))
+            return
+    start_talk(actor_info, target_info, nearby)
 
 
 def show_bubbles(actor_info, target_info, resp, nearby=True):
@@ -174,7 +188,7 @@ def show_thought(sim_info, quiet=False):
 
 
 def start_thought(actor_info, target_info):
-    """Menu: Simulka AI: Thoughts, on any Sim."""
+    """Menu: Simulka AI > Thoughts, on any Sim."""
     if not has_ai():
         return need_key(actor_info)
     show_thought(target_info)

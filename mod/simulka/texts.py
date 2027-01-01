@@ -23,6 +23,8 @@ EN = {
     "contacts_title": "Text Message",
     "contacts_text": "Who does {name} want to text?",
     "no_contacts": "{name} doesn't know anyone to text yet. Meet some Sims first.",
+    "talk_not_here": "{name} isn't here right now, so this conversation can't go on. "
+                     "You can talk again when both Sims are in the same place.",
     "text_title": "Text message: {actor} to {target}",
     "text_prompt": "What does {actor} write to {target}?",
     "text_send": "Send",
@@ -56,7 +58,7 @@ EN = {
     "traits_header": "Traits (the AI knows them):",
     "people_header": "Family and close people (the AI knows them):",
     "world_notes_title": "Story notes for this save",
-    "no_notes_hint": "No notes about {target} yet. To add one, click {target} and choose \"Simulka AI: Memory & Notes...\".",
+    "no_notes_hint": "No notes about {target} yet. To add one, click {target} and choose \"Simulka AI\" > \"Memory & Notes...\".",
     "part": "{title} ({n}/{total})",
     "delete_notes": "Delete notes about {target}",
     "delete_notes_confirm": "Delete all notes about {target}?",
@@ -115,7 +117,7 @@ EN = {
     "thoughts_title": "Thoughts",
     "thoughts_pick": ("How often should your Sims' thoughts come up by themselves in the top-right corner? "
                       "Only Sims of your household who are on the lot, and never while the game is paused. "
-                      "You can always click a Sim > Simulka AI: Thoughts.\nNow: {value}"),
+                      "You can always click a Sim > Simulka AI > Thoughts.\nNow: {value}"),
     "thoughts_off": "Off",
     "thoughts_sometimes": "Sometimes (about every 15 minutes)",
     "thoughts_often": "Often (about every 6 minutes)",
@@ -148,7 +150,7 @@ EN = {
                  "  z.ai -> sign up -> z.ai/manage-apikey/apikey-list -> Create a new API key\n\n"
                  "GigaChat by Sber (free; only for residents of Russia, needs a Sber ID):\n"
                  "  developers.sber.ru/studio -> GigaChat API project -> API settings -> Get key\n\n"
-                 "No key at all: Simulka AI: Settings > Use the free server.\n\n"
+                 "No key at all: click your Sim > Simulka AI > Settings > Use the free server.\n\n"
                  "Keep your keys private, like passwords."),
 
     "name": "Simulka AI",
@@ -165,19 +167,19 @@ EN = {
 
     # connection results and errors
     "works": "{name}: works ({secs}s)",
-    "err_key": "{name} key looks wrong (click your Sim > Simulka AI: Settings to enter it again)",
+    "err_key": "{name} key looks wrong (click your Sim > Simulka AI > Settings to enter it again)",
     "err_rejected": "{name} rejected the request",
     "err_model": "{name} doesn't know the model name in the settings",
     "err_limit": "{name} free limit reached for now",
     "err_busy": "{name} is overloaded right now (a problem on its servers, not your key). Try again in a minute",
-    "tip_groq": ("Tip: add a free backup in Simulka AI: Settings (a Groq or Z.ai key, or the free server). "
+    "tip_groq": ("Tip: add a free backup in Simulka AI > Settings (a Groq or Z.ai key, or the free server). "
                  "Then Simulka AI switches to it by itself when Gemini is busy."),
     "err_blocked": "{name} isn't available from your internet connection",
     "err_empty": "{name} sent an empty answer several times. Try again or say it differently",
     "err_refused": "{name} doesn't want to talk about this topic. Try saying it differently",
     "err_ollama": "Ollama isn't running on this PC",
     "err_other": "{name}: {detail}",
-    "err_no_key": "No AI chosen yet. Click your Sim > Simulka AI: Settings",
+    "err_no_key": "No AI chosen yet. Click your Sim > Simulka AI > Settings",
     "err_none": "No AI could answer. {problems}",
     "err_menu": "Couldn't open the menu. Details: The Sims 4/SimulkaData/errors.log",
     "err_textbox": "Couldn't open the text box. Details: The Sims 4/SimulkaData/errors.log",
@@ -203,6 +205,8 @@ RU = {
     "contacts_title": "СМС",
     "contacts_text": "Кому написать? Отправитель: {name}",
     "no_contacts": "{name}: в контактах пока никого нет. Сначала познакомьтесь с другими симами.",
+    "talk_not_here": "{name} сейчас не здесь, поэтому продолжить разговор не получится. "
+                     "Поговорить снова можно, когда оба сима будут в одном месте.",
     "text_title": "СМС: {actor} — {target}",
     "text_prompt": "Что напишет {actor}? Получатель: {target}",
     "text_send": "Отправить",
@@ -236,7 +240,7 @@ RU = {
     "traits_header": "Черты характера (их знает ИИ):",
     "people_header": "Семья и близкие люди (их знает ИИ):",
     "world_notes_title": "Заметки для всего сохранения",
-    "no_notes_hint": "Заметок про этого сима ({target}) пока нет. Чтобы добавить, нажмите на сима и выберите «Симулька AI: Память и заметки...».",
+    "no_notes_hint": "Заметок про этого сима ({target}) пока нет. Чтобы добавить, нажмите на сима и выберите «Симулька AI» > «Память и заметки...».",
     "part": "{title} ({n}/{total})",
     "delete_notes": "Удалить заметки про сима: {target}",
     "delete_notes_confirm": "Удалить все заметки про этого сима ({target})?",
@@ -295,7 +299,7 @@ RU = {
     "thoughts_title": "Мысли",
     "thoughts_pick": ("Как часто мысли ваших симов должны сами появляться в правом верхнем углу? "
                       "Только симы вашей семьи, которые сейчас на участке, и никогда — пока игра на паузе. "
-                      "Мысли всегда можно узнать: нажмите на сима → «Симулька AI: Мысли».\nСейчас: {value}"),
+                      "Мысли всегда можно узнать: нажмите на сима > «Симулька AI» > «Мысли».\nСейчас: {value}"),
     "thoughts_off": "Выключено",
     "thoughts_sometimes": "Иногда (примерно раз в 15 минут)",
     "thoughts_often": "Часто (примерно раз в 6 минут)",
@@ -328,7 +332,7 @@ RU = {
                  "  z.ai -> регистрация -> z.ai/manage-apikey/apikey-list -> Create a new API key\n\n"
                  "GigaChat от Сбера (бесплатно; только для резидентов России, нужен Сбер ID):\n"
                  "  developers.sber.ru/studio -> проект GigaChat API -> Настройки API -> Получить ключ\n\n"
-                 "Совсем без ключа: Симулька AI: Настройки > Бесплатный сервер без ключа.\n\n"
+                 "Совсем без ключа: нажмите на своего сима > Симулька AI > Настройки > Бесплатный сервер без ключа.\n\n"
                  "Никому не показывайте свои ключи — это как пароль."),
 
     "name": "Симулька AI",
@@ -345,19 +349,19 @@ RU = {
 
     # проверка подключения и ошибки
     "works": "{name}: работает ({secs} с)",
-    "err_key": "Ключ {name} не подходит (нажмите на своего сима > Симулька AI: Настройки и введите его снова)",
+    "err_key": "Ключ {name} не подходит (нажмите на своего сима > Симулька AI > Настройки и введите его снова)",
     "err_rejected": "{name} отклонил запрос",
     "err_model": "{name} не знает модель, указанную в настройках",
     "err_limit": "Бесплатный лимит {name} пока исчерпан",
     "err_busy": "{name} сейчас перегружен (проблема на его серверах, а не с вашим ключом). Попробуйте через минуту",
-    "tip_groq": ("Совет: добавьте бесплатный запасной вариант в меню «Симулька AI: Настройки» (ключ Groq или Z.ai, "
+    "tip_groq": ("Совет: добавьте бесплатный запасной вариант в меню «Симулька AI» > «Настройки» (ключ Groq или Z.ai, "
                  "или бесплатный сервер). Тогда Симулька AI сама переключится на него, когда Gemini перегружен."),
     "err_blocked": "{name} недоступен через ваше интернет-подключение",
     "err_empty": "{name} несколько раз прислал пустой ответ. Попробуйте ещё раз или скажите по-другому",
     "err_refused": "{name} не хочет говорить на эту тему. Попробуйте сказать по-другому",
     "err_ollama": "Ollama не запущена на этом компьютере",
     "err_other": "{name}: {detail}",
-    "err_no_key": "ИИ ещё не выбран. Нажмите на своего сима > Симулька AI: Настройки",
+    "err_no_key": "ИИ ещё не выбран. Нажмите на своего сима > Симулька AI > Настройки",
     "err_none": "Ни один ИИ не ответил. {problems}",
     "err_menu": "Не удалось открыть меню. Подробности: The Sims 4/SimulkaData/errors.log",
     "err_textbox": "Не удалось открыть поле ввода. Подробности: The Sims 4/SimulkaData/errors.log",
@@ -367,6 +371,11 @@ RU = {
 def _russian():
     lang = (settings.load().get("language") or "").strip().lower()
     return lang.startswith(("rus", "рус"))
+
+
+def language():
+    """The language of the mod's menus and windows."""
+    return "ru" if _russian() else "en"
 
 
 def t(key, **values):

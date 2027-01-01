@@ -8,6 +8,7 @@ the old folder in Mods.
       Simulka/                    <- players copy this folder into Mods
         Simulka.ts4script
         Simulka_UI.package        <- bubbles above Sims' heads (see ui/README.md)
+        Simulka_Menu.package      <- the "Simulka AI" group in the menu (made by menu_package.py)
       INSTALL_EN.html
       INSTALL_RU.html
 
@@ -23,12 +24,15 @@ import argparse
 import ast
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import re
 import tempfile
 import time
 import zipfile
+
+import menu_package
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG = os.path.join(ROOT, "mod", "simulka")
@@ -89,17 +93,34 @@ def build_script(out_path, py37):
         shutil.rmtree(tmp)
 
 
-def check_ui_package(path):
-    """The bubble movie: one GFX resource overriding the game's ObjectBoundElements movie.
+def package_keys(data):
+    """[(type, group, instance)] of a .package; None if its header or index is wrong.
     A wrong DBPF header (index size at byte 44) stops the game from starting at all."""
-    import struct
+    count, index_size, index_pos = (struct.unpack_from("<I", data, o)[0] for o in (36, 44, 64))
+    if (data[:4] != b"DBPF" or index_size != 4 + 32 * count or index_pos + index_size > len(data)
+            or data[index_pos:index_pos + 4] != bytes(4)):
+        return None
+    keys = []
+    for n in range(count):
+        t, g, hi, lo, pos, size = struct.unpack_from("<6I", data, index_pos + 4 + 32 * n)
+        if pos < 96 or pos + (size & 0x7FFFFFFF) > len(data):
+            return None
+        keys.append((t, g, hi << 32 | lo))
+    return keys
+
+
+def check_ui_package(path):
+    """The bubble movie: one GFX resource overriding the game's ObjectBoundElements movie."""
     with open(path, "rb") as fh:
         data = fh.read()
-    count, index_size, index_pos = (struct.unpack_from("<I", data, o)[0] for o in (36, 44, 64))
-    t, g, hi, lo = struct.unpack_from("<IIII", data, index_pos + 4)
-    if (data[:4] != b"DBPF" or count != 1 or index_size != 4 + 32 * count
-            or (t, g, hi, lo) != (0x62ECC59A, 0, 0x499F6A94, 0xF677B6C7)):
+    if package_keys(data) != [(0x62ECC59A, 0, 0x499F6A94F677B6C7)]:
         raise SystemExit("ui/Simulka_UI.package doesn't look like the bubble movie package")
+
+
+def check_menu_package(data):
+    """The menu group: tuning, SimData and string tables must all be there, or the menu breaks."""
+    if package_keys(data) != [r[:3] for r in menu_package.resources()]:
+        raise SystemExit("Simulka_Menu.package came out wrong")
 
 
 def check_game_can_load(script, py37):
@@ -148,6 +169,10 @@ def build(py37):
     check_game_can_load(script, py37)
     check_ui_package(UI_PACKAGE)
     shutil.copy2(UI_PACKAGE, os.path.join(mod_out, "Simulka_UI.package"))
+    menu = menu_package.package()
+    check_menu_package(menu)
+    with open(os.path.join(mod_out, "Simulka_Menu.package"), "wb") as fh:
+        fh.write(menu)
     # No settings file in the download: the mod creates it on first start, and an update
     # copied over the old folder then keeps the player's keys.
     build_guides(stage)
