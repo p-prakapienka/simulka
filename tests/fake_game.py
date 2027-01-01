@@ -882,8 +882,11 @@ def run_timers():
             a.cb(a)
 
 
-def load_zone():
+def load_zone(alarms_stop=True):
+    """A loading screen. The alarms of the old lot stop with it, though their handles are still there."""
     ZONE[0] += 1
+    for a in ALARMS:
+        a.active = a.active and not alarms_stop
     return Zone().on_loading_screen_animation_finished()
 
 

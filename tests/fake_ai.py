@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 # "429:<model>" (that model is over its per-minute limit), "403" (blocked from here),
 # "models:<model>=<code>,<model>=..." (each of these models answers with that error; "key", "refused" and "hang" too),
 # "402:<model>" (GigaChat: that model's free allowance is used up), "blacklist" (GigaChat's filter),
+# "cutsummary:<n>" (a summary with less room than n tokens is cut off),
 # "say:<text>" (answers exactly that), "slow" (answers after a moment). GigaChat's login is the path "gigalogin".
 MAIN_MODEL = "gemini-3.1-flash-lite"
 MODELS = ["models/gemini-3.1-flash-lite", "models/gemini-2.5-flash", "models/gemini-3.5-flash-preview",
@@ -97,6 +98,8 @@ class FakeAI(BaseHTTPRequestHandler):
             content = mode[4:]
         elif "inner thoughts" in system and mode not in ("plain",):
             content = json.dumps({"thought": "Thought from %s: I should call Mom." % name, "mood": "sad"})
+        elif "Summarize" in user and mode.startswith("cutsummary:") and body["max_tokens"] < int(mode[11:]):
+            return self._send(200, self._empty("say:They are old friends who"))
         elif "Summarize" in user:
             content = "They are old friends who joke a lot."
         elif mode == "plain":
@@ -114,6 +117,8 @@ class FakeAI(BaseHTTPRequestHandler):
             return {"choices": []}
         if kind == "filter":
             return {"choices": [{"finish_reason": "content_filter", "index": 0}]}
+        if kind.startswith("raw:"):
+            return json.loads(kind[4:])
         if kind.startswith("say:"):
             return {"choices": [{"finish_reason": "length", "message": {"role": "assistant", "content": kind[4:]}}]}
         content, reason = {"nothing": ("", "stop"), "null": (None, "stop"), "length": (None, "length"),

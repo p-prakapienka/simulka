@@ -191,6 +191,9 @@ def _affordance_owner():
     return None
 
 
+# SIM-050: another mod may have wrapped the game's function after us, or replaced it. We can't see which,
+# so then ours goes around it once more, and each of our layers leaves out what is there already.
+
 def install():
     """Add Simulka to Sims' menus. Safe to call more than once."""
     classes = tuple(_build_classes())
@@ -209,9 +212,11 @@ def install():
         try:
             result = tuple(original.__get__(inst, cls)(*args, **kwargs))
         except TypeError:
-            result = tuple(original(inst if inst is not None else cls, *args, **kwargs))
+            if inst is not None:
+                raise   # the same call again; with many layers each would double it
+            result = tuple(original(cls, *args, **kwargs))
         if inst is not None and getattr(inst, "is_sim", False):
-            result += classes
+            result += tuple(c for c in classes if c not in result)
         return result
 
     setattr(owner, "super_affordances", super_affordances)
@@ -273,10 +278,13 @@ def install_phone():
         return True
 
     def potential_phone_interactions(self, context, *args, **kwargs):
+        there = False
         for aop in original(self, context, *args, **kwargs):
+            there = there or getattr(aop, "affordance", None) is _phone_class[0]
             yield aop
-        for aop in _phone_options(self, context):
-            yield aop
+        if not there:
+            for aop in _phone_options(self, context):
+                yield aop
 
     Sim.potential_phone_interactions = potential_phone_interactions
     del _phone_wrapper[:]
@@ -307,6 +315,10 @@ def _install_zone_hook():
                 game.save_id()   # SIM-042: know the save before Sims travel or move house
             except Exception as e:
                 core.log_error("could not note the save: %r" % (e,))
+            try:
+                game.resume_polling()   # SIM-049: answers that were on their way
+            except Exception as e:
+                core.log_error("answers timer failed: %r" % (e,))
             try:
                 from simulka import flows
                 flows.announce_version()

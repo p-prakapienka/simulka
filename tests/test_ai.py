@@ -948,7 +948,7 @@ class EmptyAnswerTests(Base):
                 resp = run()
                 self.assertTrue(resp["ok"], (kind, key, resp))
                 self.assertIn("from gemini", resp[key], (kind, key))
-                self.assertEqual([b["max_tokens"] for b in self.asked()], [800, 1600], (kind, key))
+                self.assertEqual([b["max_tokens"] for b in self.asked()], [4000, 8000], (kind, key))
                 self.assertEqual(self.asked("groq"), [])
         self.assertIn("Gemini: empty answer (length), asking again", self.log())
         self.assertEqual(ai.CHAIN.cooldown_until, {})
@@ -982,6 +982,87 @@ class EmptyAnswerTests(Base):
             self.assertEqual(ai.parse_thought(text)["thought"], "", text)
         self.assertEqual(ai.parse_reply("[laughs] Hi!")["reply"], "[laughs] Hi!")
         self.assertEqual(ai.parse_reply('"Sul sul!"')["reply"], "Sul sul!")
+
+
+class RoomForThinkingTests(Base):
+    """SIM-059: Gemini's hidden thinking and its answer share max_tokens."""
+    asked, log = EmptyAnswerTests.asked, EmptyAnswerTests.log
+
+    def limits(self, name):
+        return [b["max_tokens"] for b in self.asked(name)]
+
+    def test_every_kind_of_request(self):
+        for name, key, room in (("gemini", "AIzaFAKEKEY_0123456789", 3200), ("groq", "", 0)):
+            self.write_settings(gemini=key, ollama="no", extra="memory_lines = 12\n")
+            with self.subTest(name):
+                del fake_ai.CALLS[:]
+                ai.chat(dict(chat_request(), save_id=name))
+                ai.think({"save_id": name, "sim": {"id": "2", "name": "Mia"}})
+                self.assertEqual(self.limits(name), [800 + room] * 2)
+                del fake_ai.CALLS[:]
+                ai.test_connection()
+                self.assertEqual(self.limits(name), [200 + room])
+                for _ in range(6):
+                    ai.chat(dict(chat_request(), save_id=name))
+                summaries = [b["max_tokens"] for b in self.asked(name) if "Summarize" in b["messages"][-1]["content"]]
+                self.assertEqual(summaries, [600 + room])
+                fake_ai.EMPTY[name] = ["length"]
+                del fake_ai.CALLS[:]
+                ai.test_connection()
+                self.assertEqual(self.limits(name), [200 + room, 2 * (200 + room)])
+        self.assertEqual({p["name"]: p["timeout"] for p in self.provs()}, {"Groq": 30})
+        self.write_settings()
+        self.assertEqual(self.provs()[0]["timeout"], 40)
+
+    def reasons(self, choice, **more):
+        """What errors.log says about an answer like this."""
+        before = len(self.log()) if os.path.exists(os.path.join(core.data_dir(), "errors.log")) else 0
+        fake_ai.EMPTY["gemini"] = ["raw:" + json.dumps(dict({"choices": [choice]}, **more))]
+        self.assertEqual(ai.chat(chat_request())["reply"], "Reply from gemini")
+        lines = self.log()[before:].splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        return lines[0].partition("] Gemini: ")[2]
+
+    def test_log_says_why_it_ended(self):
+        cut = {"message": {"content": '```json\n{"actor_line": "Hi", "reply": "I was ju'}, "finish_reason": "length"}
+        usage = {"prompt_tokens": 900, "completion_tokens": 31, "total_tokens": 1700}
+        self.assertEqual(self.reasons(cut, usage=usage),
+                         "answer cut off (length; tokens: 900 in, 31 out, 1700 total): "
+                         '```json {"actor_line": "Hi", "reply": "I was ju, asking again')
+        self.assertEqual(self.reasons({"message": {}, "finish_reason": "length"},
+                                      usage=dict(usage, completion_tokens_details={"reasoning_tokens": 769})),
+                         "empty answer (length; tokens: 900 in, 31 out, 769 thinking, 1700 total), asking again")
+
+    def test_log_with_fields_missing_or_of_another_shape(self):
+        text = {"message": {"content": "{}"}}
+        self.assertIn("(no reason given): {}", self.reasons(text))
+        for usage in (None, [], "many", 5, {}, {"prompt_tokens": "9", "completion_tokens": None, "total_tokens": [1]},
+                      {"completion_tokens_details": "x"}, {"total_tokens": True}):
+            self.assertIn("(stop): {}", self.reasons(dict(text, finish_reason="stop"), usage=usage))
+        for reason in ({"a": "b\nc" * 90}, ["x"], 7, "line\nbreak"):
+            line = self.reasons(dict(text, finish_reason=reason), usage={"total_tokens": 5})
+            self.assertIn("; tokens: 5 total): {}", line)
+            self.assertLess(len(line), 120)
+
+    def many_lines(self, mode, **keys):
+        self.write_settings(ollama="no", extra="memory_lines = 12\n", **keys)
+        for name in ("gemini", "groq"):
+            fake_ai.BEHAVIOUR[name] = mode
+        for i in range(7):
+            self.assertTrue(ai.chat(chat_request(msg="line %d" % i))["ok"])
+        return ai.get_pair("slot1", "1", "2")
+
+    def test_summary_cut_off_is_asked_again(self):
+        pair = self.many_lines("cutsummary:5000")
+        self.assertEqual((pair["summary"], len(pair["log"])), ("They are old friends who joke a lot.", 10))
+        self.assertIn("Gemini: answer cut off (length): They are old friends who, asking again", self.log())
+
+    def test_summary_cut_off_every_time_never_replaces_the_lines(self):
+        pair = self.many_lines("cutsummary:99999")
+        self.assertEqual((pair["summary"], len(pair["log"])), ("", 12))    # as when the summary fails
+        self.assertEqual(pair["log"][-2]["text"], "line 6")
+        self.assertIn("summary failed", self.log())
+        self.assertEqual(ai.CHAIN.cooldown_until, {})
 
 
 class CodeInAnswerTests(Base):
@@ -1145,6 +1226,76 @@ class ChatTests(Base):
         self.assertEqual(ai.get_pair("slot1", "1", "2")["log"], [])
         ai.clear_notes("slot1", "world")
         self.assertEqual(ai.get_notes("slot1")["world"], [])
+
+    # SIM-056
+    def undo_all(self, save="slot1"):
+        """What each undo leaves, until there is nothing left."""
+        left = []
+        while True:
+            before = [x["text"] for x in ai.get_pair(save, "1", "2")["log"]]
+            removed = ai.undo_pair(save, "1", "2")
+            after = [x["text"] for x in ai.get_pair(save, "1", "2")["log"]]
+            self.assertEqual(after, before[:len(before) - removed])
+            if not removed:
+                return left
+            left.append(len(after))
+
+    def test_undo_removes_one_exchange(self):
+        with mock.patch.object(ai.time, "time", lambda: 1000.0):       # a coarse clock: always the same time
+            for said in ("one", "", "", "four"):
+                fake_ai.BEHAVIOUR["gemini"] = "say:" + json.dumps({"reply": "answer to %s" % said})
+                self.assertTrue(ai.chat(chat_request(msg=said))["ok"])
+        self.assertEqual(len(ai.get_pair("slot1", "1", "2")["log"]), 6)
+        self.assertEqual(self.undo_all(), [4, 3, 2, 0])
+
+    def test_undo_compared_with_a_simple_model(self):
+        """Exchanges of one and two lines in any order, with equal times, also after merging an older copy."""
+        import random
+        rnd = random.Random(56)
+        for _ in range(150):
+            clock, sizes = [1000.0], []
+            ai.put_pair("slot1", "1", "2", {"summary": "", "log": []})
+            with mock.patch.object(ai.time, "time", lambda: clock[0]):
+                for n in range(rnd.randint(0, 6)):
+                    clock[0] += rnd.choice((0, 0, 1))
+                    lines = [{"who": "Alex", "text": "said %d" % n}] if rnd.random() < 0.6 else []
+                    lines.append({"who": rnd.choice(("Alex", "Mia")), "text": "answer %d" % n, "mood": "fine"})
+                    ai._add_lines("slot1", "1", "2", lines)
+                    sizes.append(len(lines))
+            pair = ai.get_pair("slot1", "1", "2")
+            copy = dict(pair, log=pair["log"][:sum(sizes[:rnd.randint(0, len(sizes))])])
+            ai.put_pair("slot1", "1", "2", ai._merge_pair(*rnd.choice(((pair, copy), (copy, pair)))))
+            removed = [ai.undo_pair("slot1", "1", "2") for _ in range(len(sizes) + 1)]
+            self.assertEqual(removed, sizes[::-1] + [0])
+
+    def test_undo_in_older_conversations(self):
+        def said(text, **more):
+            return dict({"who": "Alex", "text": text}, **more)
+
+        def answer(text, **more):
+            return dict({"who": "Mia", "text": text}, **more)
+        fine = {"mood": "fine"}
+        for log, left in (
+                ([said("a", t=5), answer("b", t=5, **fine), answer("c", t=5, **fine)], [2, 0]),
+                ([answer("a", t=5, **fine), said("b", t=5), answer("c", t=5, **fine)], [1, 0]),   # starts in the middle
+                ([said("a"), answer("b", **fine), answer("c", **fine), said("d"), answer("e", **fine)], [3, 2, 0]),
+                ([said("a", t=5), answer("b", t=5), said("c", t=5), answer("d", t=5), answer("e", t=5)], [4, 2, 0]),
+                ([said("a"), answer("b"), answer("c")], [2, 0]),
+                ([said("a", t=5), answer("b", t=5), answer("c", t=9)], [2, 0]),
+                ([said("a", t=5), dict(said("b", t=5), **fine), dict(said("c", t=5), **fine)], [2, 0]),  # both Sims called Alex
+                ([said("a", t=5), answer("b", t=5, **fine), answer("c", t=5), said("d", t=5, **fine)], [2, 0]),
+                ([said("a")], [0]), ([], [])):
+            with self.subTest(log=log):
+                ai.put_pair("slot1", "1", "2", {"summary": "", "log": log})
+                self.assertEqual(self.undo_all(), left)
+
+    def test_undo_in_a_merged_conversation(self):
+        first = [{"who": "Alex", "text": "a", "t": 5}, {"who": "Mia", "text": "b", "t": 5, "mood": "fine"}]
+        alone = [{"who": "Mia", "text": "c", "t": 5, "mood": "sad"}]
+        later = [{"who": "Alex", "text": "d", "t": 5}, {"who": "Mia", "text": "e", "t": 5, "mood": "fine"}]
+        for one, two in ((first + alone, first + later), (first, first + alone + later)):
+            ai.put_pair("slot1", "1", "2", ai._merge_pair({"log": one}, {"log": two}))
+            self.assertEqual(self.undo_all(), [3, 2, 0])
 
     def test_merge_after_forget(self):
         """Also when the late lines are already in a summary; and a summary of unknown age doesn't count."""

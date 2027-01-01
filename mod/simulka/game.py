@@ -65,6 +65,26 @@ def in_loaded_game(sim_info):
         return False
 
 
+def sims_to_show(save_key, *sim_infos):
+    """SIM-049: an answer for these Sims arrives, asked for in the game with this memory key. The Sims
+    to show it with, or None if it belongs to another save than the one loaded now.
+    The same objects mean the same game, also after "Save As". If the game made new ones (the save was
+    loaded again), the key must be the same, and the Sims are looked up again. One who has left the
+    game meanwhile stays as they were, also if nobody else is left."""
+    try:
+        import services
+        manager = services.sim_info_manager()
+        now = [manager.get(i.sim_id) for i in sim_infos]
+        if any(n is i for n, i in zip(now, sim_infos)):
+            return list(sim_infos)
+        if _current_key()[0] == save_key:
+            return [n if n is not None else i for n, i in zip(now, sim_infos)]
+        core.log_error("an answer for save %s came while another game is loaded: not shown" % save_key)
+    except Exception as e:
+        core.log_error("can't tell which save an answer is for, so it's not shown: %r" % (e,))
+    return None
+
+
 def is_human(sim_info):
     return bool(_try(lambda: sim_info.is_human, True))
 
@@ -1061,10 +1081,29 @@ class _AlarmOwner(object):
 _owner = _AlarmOwner()
 _alarm = [None]
 _last_tick = [0.0]
+_sims_noted = []
+
+
+def _sims_loaded():
+    """False while the game is between two saves or lots: then nobody can tell whom an answer is for.
+    True if the game can't list its Sims: answers must not wait forever for that."""
+    import services
+    manager = _try(lambda: services.sim_info_manager())
+    if manager is None:
+        return False
+    try:
+        return any(True for _ in manager.get_all())
+    except Exception as e:
+        if not _sims_noted:
+            _sims_noted.append(True)
+            core.log_error("can't list the Sims, so answers are shown without waiting for them: %r" % (e,))
+        return True
 
 
 def _tick(*_):
     _last_tick[0] = time.time()
+    if not _sims_loaded():
+        return
     try:
         worker.poll()
     except Exception as e:
@@ -1080,7 +1119,7 @@ def _cancel_alarm():
 
 
 def ensure_polling():
-    """Start the timer that checks for answers (restarts it after travel/loading)."""
+    """Start the timer that checks for answers, if it isn't running."""
     import alarms
     import clock
     if _alarm[0] is not None and time.time() - _last_tick[0] < 5:
@@ -1094,6 +1133,15 @@ def ensure_polling():
     except Exception as e:
         core.log_error("real-time alarm unavailable (%r); using game-time alarm" % (e,))
         _alarm[0] = alarms.add_alarm(_owner, clock.interval_in_sim_minutes(1), _tick, repeating=True)
+
+
+def resume_polling():
+    """SIM-049: after each loading screen. The timer may have stopped with the old lot, however fresh its
+    last tick is, so it's replaced if an answer is still to come or to be shown."""
+    if _alarm[0] is not None:
+        _cancel_alarm()
+    if worker.has_pending():
+        ensure_polling()
 
 
 _thought_alarm = [None]
