@@ -53,14 +53,24 @@ def start_quick(actor_info, target_info, nearby=True):
 
 
 def send(actor_info, target_info, style, message, nearby=True, on_done=None):
-    """Ask the AI in the background; shows the reply when it's ready.
+    """Ask the AI in the background; shows the reply when it's ready, if the same save is loaded then.
+    on_done(actor_info, target_info, resp): shows it in another way.
     False if nothing was sent, because these two may not flirt (SIM-055); the player is told why."""
     request = game.chat_request(actor_info, target_info, style=style, message=message, nearby=nearby)
     if style == "flirt" and not request["romance"]:
         game.notify(t("name"), t("no_flirting", **_names(actor_info, target_info)), sim_info=target_info)
         return False
-    game.run_in_background(lambda: ai.chat(request),
-                           on_done or (lambda resp: show_reply(actor_info, target_info, resp, nearby)))
+
+    def done(resp):
+        sims = game.sims_to_show(request["save_id"], actor_info, target_info)   # SIM-049
+        if sims is None:
+            return
+        if on_done is not None:
+            on_done(sims[0], sims[1], resp)
+        else:
+            show_reply(sims[0], sims[1], resp, nearby)
+
+    game.run_in_background(lambda: ai.chat(request), done)
     return True
 
 
@@ -138,7 +148,7 @@ def start_text(actor_info, target_info):
     n = _names(actor_info, target_info)
     game.ask_text(t("text_title", **n), t("text_prompt", **n),
                   lambda text: send(actor_info, target_info, "talk", text, nearby=False,
-                                    on_done=lambda resp: show_text(actor_info, target_info, resp)),
+                                    on_done=show_text),
                   ok=t("text_send"), cancel=t("cancel"), sim_info=target_info, owner=actor_info,
                   height=TALK_BOX_HEIGHT)
 
@@ -174,15 +184,19 @@ def show_thought(sim_info, quiet=False):
     request = game.thought_request(sim_info)
 
     def done(resp):
+        sims = game.sims_to_show(request["save_id"], sim_info)   # SIM-049
+        if sims is None:
+            return
+        who = sims[0]
         if not resp.get("ok"):
             if quiet:
                 core.log_error("thought failed: %s" % resp.get("error"))
             else:
-                game.show_ok(t("error_title"), t("no_thought", name=sim_info.first_name,
+                game.show_ok(t("error_title"), t("no_thought", name=who.first_name,
                                                  error=resp.get("error", "?")), ok=t("ok"))
             return
-        game.notify(t("thought_title", name=game.full_name(sim_info)), resp["thought"], sim_info=sim_info)
-        game.show_bubble(sim_info, resp["thought"], "thought")   # SIM-034: and in a cloud above the head
+        game.notify(t("thought_title", name=game.full_name(who)), resp["thought"], sim_info=who)
+        game.show_bubble(who, resp["thought"], "thought")   # SIM-034: and in a cloud above the head
 
     game.run_in_background(lambda: ai.think(request), done)
 

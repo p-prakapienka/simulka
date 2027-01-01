@@ -103,9 +103,34 @@ def _post(url, data, headers, timeout):
         raise ProviderError("bad answer from the AI service: %s" % e)
 
 
+class Answer(str):
+    """The words of an answer. ended: why it ended, for errors.log; cut: it stopped at the length limit."""
+    ended = ""
+    cut = False
+
+
+def _how_it_ended(reason, usage):
+    """One short line for errors.log: the finish reason and, if the service tells them, the tokens used.
+    Whatever shape these fields have, this must not cost the player the answer."""
+    line = " ".join(str(reason or "no reason given").split())[:40]
+    usage = usage if isinstance(usage, dict) else {}
+    details = usage.get("completion_tokens_details")
+    counts = [(usage.get("prompt_tokens"), "in"), (usage.get("completion_tokens"), "out"),
+              (details.get("reasoning_tokens") if isinstance(details, dict) else None, "thinking"),
+              (usage.get("total_tokens"), "total")]
+    counts = ["%d %s" % (n, what) for n, what in counts if type(n) is int]
+    return line + ("; tokens: " + ", ".join(counts) if counts else "")
+
+
 ZAI_NAME = "Z.ai"
 GIGACHAT_NAME = "GigaChat"
 FREE_NAME = "OVHcloud"
+
+
+# SIM-059: Gemini's hidden thinking seems to count against max_tokens, so answers stopped after a few
+# words. This comes on top of what the answer itself may use. Only for Gemini: other services may
+# count max_tokens against the limit per minute. Twice the sum still fits what the models allow (8192).
+GEMINI_THINKING_ROOM = 3200
 
 
 def providers_from_settings(s):
@@ -113,6 +138,7 @@ def providers_from_settings(s):
     if settings.key_looks_set(s.get("gemini_key")):
         out.append({"name": "Gemini", "base_url": s["gemini_url"], "api_key": s["gemini_key"].strip(),
                     "model": s["gemini_model"], "max_tokens": 800, "timeout": 40,
+                    "thinking_room": GEMINI_THINKING_ROOM,
                     "extra_body": {"reasoning_effort": "low"}, "busy_fallback_models": True})
     if settings.key_looks_set(s.get("groq_key")):
         out.append({"name": "Groq", "base_url": s["groq_url"], "api_key": s["groq_key"].strip(),
@@ -227,6 +253,7 @@ def _call_provider(prov, messages, json_mode=True, max_tokens=None, temperature=
     try:
         choice = (result["choices"] or [{}])[0]
         reason = str(choice.get("finish_reason"))
+        ended = _how_it_ended(choice.get("finish_reason"), result.get("usage"))
         text = (choice.get("message") or {}).get("content") or ""
     except (KeyError, IndexError, TypeError, AttributeError):
         raise ProviderError("unexpected answer: %s" % str(result)[:300])
@@ -234,8 +261,10 @@ def _call_provider(prov, messages, json_mode=True, max_tokens=None, temperature=
         raise ProviderError("won't talk about this topic", refused=True)   # GigaChat's own filter
     if not text.strip():
         # "content_filter" is a safety filter, which often lets the same words through next time
-        raise ProviderError("empty answer (%s)" % reason, empty=True, refused=reason == "content_filter")
-    return text
+        raise ProviderError("empty answer (%s)" % ended, empty=True, refused=reason == "content_filter")
+    answer = Answer(text)
+    answer.ended, answer.cut = ended, reason.lower() in ("length", "max_tokens")
+    return answer
 
 
 # --------------------------------------------------------------------------
@@ -315,7 +344,9 @@ def call_with_retries(prov, messages, json_mode=True, max_tokens=None, temperatu
     def ask(p, tokens):
         text = call_provider(p, messages, json_mode, tokens, temperature)
         if usable is not None and not usable(text):
-            raise ProviderError("no words in the answer: %s" % text.strip()[:120], empty=True)
+            raise ProviderError("%s (%s): %s" % (
+                "answer cut off" if getattr(text, "cut", False) else "no words in the answer",
+                getattr(text, "ended", "") or "no reason given", " ".join(text.split())[:120]), empty=True)
         return text
 
     main = prov["model"]
@@ -324,7 +355,8 @@ def call_with_retries(prov, messages, json_mode=True, max_tokens=None, temperatu
     kept_error = None                  # why the kept backup was given up in this call
     model = kept or main
     last = None
-    tokens = max_tokens
+    limit = (max_tokens or prov.get("max_tokens", 800)) + prov.get("thinking_room", 0)
+    tokens = limit
     for delay in [0.0] + list(RETRY_DELAYS):
         if delay and not last.empty and last is not kept_error:
             time.sleep(delay)
@@ -336,7 +368,7 @@ def call_with_retries(prov, messages, json_mode=True, max_tokens=None, temperatu
             if e.empty:
                 core.log_error("%s: %s, asking again" % (name, e))
                 # thinking models can use up the whole length before the first word
-                tokens = 2 * (max_tokens or prov.get("max_tokens", 800))
+                tokens = 2 * limit
                 if model == main or not again:
                     continue
             if e.status == 429 and prov.get("one_at_a_time"):
@@ -628,13 +660,25 @@ def reset_pair(save_id, a, b):
         return bool(waiting or data.get("summary") or data.get("log"))
 
 
+def _last_exchange(log):
+    """How many lines the last exchange has (SIM-056): the answer, and what was said to get it, unless
+    the AI didn't tell. Every version writes the two with the same time ("t"), and a mood only with the
+    answer. The time alone isn't enough: two exchanges can have the same. Lines without any moods
+    (not written by this mod's versions) count as one exchange if two different Sims said them."""
+    if len(log) < 2:
+        return len(log)
+    said, answer = log[-2:]
+    together = "mood" not in said and said.get("t") == answer.get("t") and (
+        "mood" in answer or said.get("who") != answer.get("who"))
+    return 2 if together else 1
+
+
 def undo_pair(save_id, a, b):
+    """Remove the last exchange. Returns how many lines that were; 0 if there was nothing."""
     with _lock:
         data = get_pair(save_id, a, b)
-        removed = 0
-        while data["log"] and removed < 2:  # the actor's line plus the reply
-            data["log"].pop()
-            removed += 1
+        removed = _last_exchange(data["log"])
+        data["log"] = data["log"][:len(data["log"]) - removed]
         put_pair(save_id, a, b, data)
         return removed
 
@@ -1341,7 +1385,8 @@ def _summarize(provs, pair, an, tn, old_entries):
               "from the earlier summary.\n\nEarlier summary: {prev}\n\nConversation to fold in:\n{t}"
               ).format(an=an, tn=tn, prev=pair.get("summary") or "(none)", t=transcript)
     text, _ = CHAIN.complete(provs, [{"role": "user", "content": prompt}], json_mode=False,
-                             max_tokens=600, temperature=0.3)
+                             max_tokens=600, temperature=0.3,
+                             usable=lambda x: not getattr(x, "cut", False))   # half of it would replace the old lines
     return text.strip()
 
 

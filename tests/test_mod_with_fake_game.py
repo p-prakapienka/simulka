@@ -4,6 +4,7 @@
 This checks the mod's own flow (menus, dialogs, buttons, background answers).
 It cannot prove the real game behaves identically; that needs an in-game test.
 """
+import functools
 import gc
 import os
 import sys
@@ -2219,6 +2220,542 @@ class PlayTests(unittest.TestCase):
                         summary, left = "", old[2:] + (last if left[-1] == "answer" else [])
                     self.assertEqual((pair["summary"], self.said()), (summary, left + more))
                     self.assertEqual(slow.asked("Summarize"), 1)
+
+    def test_undo_an_exchange_with_only_an_answer(self):
+        """SIM-056"""
+        self.fresh_memory()
+        slow = self.slow_ai()
+        self.tell("first")
+        slow.answer('"first"', '{"reply": "answer"}')
+        game.worker.wait_all()
+        g.click(g.ALEX, g.MIA, "Simulka AI > Quick Chat...")
+        g.SHOWN[-1].press("Tell a joke")
+        slow.answer("tells Mia Chen a joke", '{"reply": "Ha!"}')
+        game.worker.wait_all()
+        self.assertEqual(self.said(), ["first", "answer", "Ha!"])
+        undone = self.memory_menu("Undo the last exchange")
+        self.assertEqual(self.said(), ["first", "answer"])
+        self.assertEqual(self.memory_menu("Undo the last exchange"), undone)
+        self.assertEqual(self.said(), [])
+        self.assertEqual(self.memory_menu("Undo the last exchange"), "Nothing to undo.")
+
+    # ------------------------------------------------------------ SIM-049: travelling before the answer
+    def polls(self):
+        return [a for a in g.ALARMS if a.active and a.cb is game._tick]
+
+    def asked(self, text="Hello"):
+        """Alex said this to Mia, and the answer isn't there yet."""
+        slow = self.slow_ai()
+        self.tell(text)
+        slow.wait_for('"%s"' % text)
+        del g.SHOWN[:], g.BALLOONS[:]
+        return slow
+
+    def deliver(self):
+        """Time goes by; the player does nothing."""
+        end = time.time() + 5
+        while game.worker.has_pending() and time.time() < end and self.polls():
+            g.run_timers()
+            time.sleep(0.01)
+        self.assertFalse(game.worker.has_pending(), "the answer never came")
+        return [d.body_text() for d in g.SHOWN]
+
+    def finish(self):
+        """Nothing may be left for the next test, whatever happened in this one."""
+        game.worker.wait_all(3)
+
+    def loaded_again(self, *names):
+        """The game makes new objects for the Sims."""
+        for name in names or ("ALEX", "MIA"):
+            old = getattr(g, name)
+            patch = mock.patch.object(g, name, g.FakeSimInfo(old._sid, old.first_name, old.last_name, []))
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_answer_after_travelling(self):
+        self.addCleanup(self.finish)
+        game._bubble_movie[0] = True
+        for when in ("before", "after"):
+            for slot in (7, 0):
+                with self.subTest(answered=when, slot=slot):
+                    self.fresh_memory()
+                    self.play(7)
+                    g.load_zone()
+                    slow = self.asked()
+                    if when == "before":
+                        slow.answer('"Hello"', '{"reply": "Hi"}')
+                        end = time.time() + 5
+                        while game.worker._results.empty() and time.time() < end:
+                            time.sleep(0.005)
+                    g.save_game(0)
+                    g.SAVE_SLOT[0] = slot
+                    with mock.patch.object(g.MIA, "sim", None):        # she stayed at home
+                        g.load_zone()
+                        self.assertEqual(len(self.polls()), 1)
+                        slow.answer('"Hello"', '{"reply": "Hi"}')
+                        self.assertEqual(self.deliver(), ["Hello", "Hi"])
+                    self.assertEqual([b[0] for b in g.BALLOONS], ["Alex"])
+                    self.assertEqual(self.polls(), [])
+                    self.assertEqual(self.said("7"), ["Hello", "Hi"])
+                    del g.SHOWN[:]
+                    flows._last_auto[0] = 0                            # and thoughts come again
+                    flows.auto_thought()
+                    slow.answer("thinking", '{"thought": "Hmm"}')
+                    self.assertEqual(self.deliver(), ["Hmm"])
+
+    def test_never_two_timers(self):
+        self.addCleanup(self.finish)
+        slow = self.asked()
+        for stop in (False, True, True, False):
+            g.load_zone(alarms_stop=stop)
+            self.assertEqual(len(self.polls()), 1)
+        with mock.patch.object(sys.modules["alarms"], "cancel_alarm", side_effect=RuntimeError("gone")):
+            g.load_zone()
+            self.assertEqual(len(self.polls()), 1)
+        slow.answer('"Hello"', '{"reply": "Hi"}')
+        self.assertEqual(self.deliver(), ["Hello", "Hi"])
+        g.load_zone()
+        self.assertEqual(self.polls(), [])                             # nothing to wait for
+
+    def test_answer_waits_while_the_game_loads(self):
+        self.addCleanup(self.finish)
+        slow = self.asked()
+        slow.answer('"Hello"', '{"reply": "Hi"}')
+        for manager in (lambda: None, lambda: g.types.SimpleNamespace(get_all=lambda: {}.values(), get=lambda i: None)):
+            with mock.patch.object(sys.modules["services"], "sim_info_manager", manager):
+                for _ in range(5):
+                    g.run_timers()
+                    time.sleep(0.01)
+                self.assertEqual(g.SHOWN, [])
+                self.assertTrue(game.worker.has_pending())
+        self.assertEqual(self.deliver(), ["Hello", "Hi"])
+
+    def test_answer_when_the_game_cant_list_its_sims(self):
+        """An error isn't an empty list: the answer is shown, and the log says it once."""
+        def get_all():
+            raise RuntimeError("no list today")
+        self.addCleanup(self.finish)
+        self.addCleanup(lambda: game._sims_noted.clear())
+        manager = sys.modules["services"].sim_info_manager()
+        manager.get_all = get_all
+        before = self.log().count("no list today") if os.path.exists(os.path.join(core.data_dir(), "errors.log")) else 0
+        slow = self.asked()
+        with mock.patch.object(sys.modules["services"], "sim_info_manager", lambda: manager):
+            slow.answer('"Hello"', '{"reply": "Hi"}')
+            self.assertEqual(self.deliver(), ["Hello", "Hi"])
+        self.assertEqual(self.log().count("no list today"), before + 1)
+
+    def test_thought_of_a_sim_who_was_deleted_meanwhile(self):
+        self.addCleanup(self.finish)
+        self.fresh_memory()
+        self.play(7)
+        g.load_zone()
+        slow = self.slow_ai()
+        flows.show_thought(g.MIA)
+        slow.wait_for("thinking")
+        del g.SHOWN[:]
+        manager = sys.modules["services"].sim_info_manager()
+        everyone, get = manager.get_all, manager.get
+        manager.get_all = lambda: [s for s in everyone() if s is not g.MIA]
+        manager.get = lambda sim_id: None if sim_id == g.MIA.sim_id else get(sim_id)
+        with mock.patch.object(sys.modules["services"], "sim_info_manager", lambda: manager), \
+                mock.patch.object(core, "log_error") as log:
+            slow.answer("thinking", '{"thought": "Hmm"}')
+            self.assertEqual(self.deliver(), ["Hmm"])
+        self.assertEqual(log.mock_calls, [])
+
+    def test_answer_for_another_save_is_not_shown(self):
+        """Another copy of the same game, and another game. The memory stays with the save it was asked in."""
+        self.addCleanup(self.finish)
+        ask = {"talk": lambda: self.tell("Hello"),
+               "text": lambda: (flows.start_text(g.ALEX, g.MIA), g.SHOWN[-1].type_and_ok("Hello")),
+               "thought": lambda: flows.show_thought(g.MIA)}
+        for kind, begin in ask.items():
+            for game_no in (0, 1):
+                for answer in ('{"reply": "Hi", "thought": "Hi"}', ai.ProviderError("no")):
+                    with self.subTest(kind=kind, game_no=game_no, answer=answer):
+                        self.fresh_memory()
+                        self.play(7)
+                        g.load_zone()
+                        slow = self.slow_ai()
+                        begin()
+                        slow.wait_for("thinking" if kind == "thought" else '"Hello"')
+                        self.play(44, game_no=game_no)
+                        self.loaded_again()
+                        g.load_zone()
+                        del g.SHOWN[:], g.BALLOONS[:]
+                        slow.answer("thinking" if kind == "thought" else '"Hello"', answer)
+                        self.assertEqual(self.deliver(), [])
+                        self.assertEqual(g.BALLOONS, [])
+                        self.assertIn("another game is loaded: not shown", self.log())
+                        if not isinstance(answer, Exception):
+                            self.assertEqual(ai.get_thoughts("7", "2") if kind == "thought" else self.said("7"),
+                                             ["Hi"] if kind == "thought" else ["Hello", "Hi"])
+                        self.assertEqual(self.said("44") + ai.get_thoughts("44", "2"), [])
+
+    def test_answer_when_the_same_save_was_loaded_again(self):
+        """The Sims are new objects: the answer belongs to those, so its button works."""
+        self.addCleanup(self.finish)
+        slow = self.asked()
+        self.loaded_again()
+        g.load_zone()
+        slow.answer('"Hello"', '{"reply": "Hi"}')
+        self.assertEqual(self.deliver(), ["Hello", "Hi"])
+        self.assertIs(g.SHOWN[-1].owner, g.ALEX)
+        self.assertIs(g.SHOWN[-1].icon[1], g.MIA.sim)
+        g.SHOWN[-1].press("Reply...")
+        self.assert_talk_box()
+
+    def test_answer_after_save_as_and_travelling(self):
+        self.addCleanup(self.finish)
+        slow = self.asked()
+        g.save_game(33)
+        g.load_zone()
+        slow.answer('"Hello"', '{"reply": "Hi"}')
+        self.assertEqual(self.deliver(), ["Hello", "Hi"])
+
+    def test_many_answers_travels_and_loads_in_any_order(self):
+        """Shown if the save it was asked in is loaded when it comes; always remembered in that save."""
+        import random
+        self.addCleanup(self.finish)
+        rnd = random.Random(49)
+        for turn in range(15):
+            self.fresh_memory()
+            self.play(7)
+            g.load_zone()
+            slow, slot, waiting, steps = self.slow_ai(), 7, [], []
+            for n in range(12):
+                step = rnd.choice(("talk", "text", "travel", "load", "answer", "answer"))
+                text = "line %d of %d" % (n, turn)
+                if step == "talk":
+                    self.tell(text)
+                elif step == "text":
+                    flows.start_text(g.ALEX, g.MIA)
+                    g.SHOWN[-1].type_and_ok(text)
+                elif step == "travel":
+                    g.save_game(0)
+                    g.load_zone(alarms_stop=rnd.random() < 0.5)
+                elif step == "load":
+                    slot = rnd.choice((7, 44))
+                    self.play(slot)
+                    self.loaded_again()
+                    g.load_zone(alarms_stop=rnd.random() < 0.5)
+                if step in ("talk", "text"):
+                    slow.wait_for('"%s"' % text)
+                    waiting.append((text, slot))
+                steps.append((step, slot))
+                self.assertEqual(len(self.polls()), 1 if waiting else 0, steps)
+                if step == "answer" and waiting:
+                    text, asked_in = waiting.pop(rnd.randrange(len(waiting)))
+                    slow.answer('"%s"' % text, '{"reply": "re: %s"}' % text)
+                    end = time.time() + 5
+                    while game.worker._results.empty() and time.time() < end:
+                        time.sleep(0.002)
+                    g.run_timers()
+                    self.assertEqual("re: " + text in [d.body_text() for d in g.SHOWN], asked_in == slot, steps)
+                    self.assertIn("re: " + text, self.said(str(asked_in)))
+            slow.close()
+            self.finish()
+
+    def test_connection_check_is_shown_in_any_save_and_a_bad_callback_stops_nothing(self):
+        self.addCleanup(self.finish)
+        slow = self.slow_ai()
+        game.run_in_background(lambda: {}, lambda resp: 1 / 0)
+        flows.check_connection()
+        slow.wait_for("")
+        self.play(44, game_no=1)
+        self.loaded_again()
+        g.load_zone()
+        del g.SHOWN[:]
+        slow.answer("", '{"reply": "Sul sul!"}')
+        self.assertIn("Gemini: works", self.deliver()[0])
+        self.assertEqual(g.SHOWN[-1].title_text(), "Connection check")
+
+    # ------------------------------------------------------------ SIM-050: other mods in the same menus
+    def other_mods(self):
+        """Another mod's option in the menu and in the phone; and the game as it was without any mod."""
+        menu, phone = g.ScriptObject.__dict__["super_affordances"], g.Sim.potential_phone_interactions
+        wrappers = list(interactions._wrapper), list(interactions._phone_wrapper)
+
+        def restore():
+            g.ScriptObject.super_affordances, g.Sim.potential_phone_interactions = menu, phone
+            interactions._wrapper[:], interactions._phone_wrapper[:] = wrappers
+        self.addCleanup(restore)
+
+        def vanilla_menu(cls, inst, context=None):
+            return iter((inst if inst is not None else cls)._super_affordances)
+
+        def vanilla_phone(sim, context, **kwargs):
+            for affordance in sim._phone_affordances:
+                for aop in affordance.potential_interactions(sim, context, **kwargs):
+                    yield aop
+        g.ScriptObject.super_affordances, g.Sim.potential_phone_interactions = g.flexmethod(vanilla_menu), vanilla_phone
+        del interactions._wrapper[:], interactions._phone_wrapper[:]
+        interactions.install(), interactions.install_phone()
+        return g.flexmethod(vanilla_menu), vanilla_phone
+
+    def wrap(self, name, menu=None, phone=None, careless=False):
+        """A mod goes around what is there now, or around menu and phone. careless: it needs a context."""
+        menu = menu or g.ScriptObject.__dict__["super_affordances"]
+        phone = phone or g.Sim.potential_phone_interactions
+        option = type(name, (), {})
+        call = g.phone_option("phone_" + name, g.APP_SOCIAL)
+
+        @g.flexmethod
+        def super_affordances(cls, inst, context=None):
+            if careless and inst is not None:
+                context.source
+            for affordance in menu.__get__(inst, cls)(context):
+                yield affordance
+            if inst is not None and inst.is_sim:
+                yield option
+
+        def potential_phone_interactions(sim, context, **kwargs):
+            if careless:
+                context.source
+            for aop in phone(sim, context, **kwargs):
+                yield aop
+            yield g.AffordanceObjectPair(call, sim)
+        g.ScriptObject.super_affordances = super_affordances
+        g.Sim.potential_phone_interactions = potential_phone_interactions
+
+    def layers(self):
+        """How many functions of ours are around the game's, in the menu and in the phone."""
+        def count(fn):
+            fn = getattr(fn, "__wrapped_method__", fn)
+            inside = [c.cell_contents for c in fn.__closure__ or ()]
+            return (fn.__module__ == "simulka.interactions") + sum(
+                count(f) for f in inside if isinstance(f, (g.flexmethod, type(count))))
+        return count(g.ScriptObject.__dict__["super_affordances"]), count(g.Sim.potential_phone_interactions)
+
+    def assert_once(self, mods, ours=True):
+        """Our options once, the game's and the mods' own ones in their order."""
+        shown = g.pie_menu(g.ALEX, g.MIA)
+        mine = [a for a in shown if a in interactions._classes]
+        self.assertEqual([a.__name__ for a in shown if a not in mine], ["VanillaSocial"] + mods)
+        self.assertEqual(len(mine), 5 if ours else 0)
+        if ours:
+            self.assertEqual(self.seen(g.MIA), {"Simulka AI": self.ON_OTHERS})
+        context = g.InteractionContext(g.ALEX.sim, g.InteractionSource.PIE_MENU)
+        calls = [a.affordance.__name__ for a in g.ALEX.sim.potential_phone_interactions(context)]
+        self.assertEqual(calls.count("SimulkaText"), 1 if ours else 0)
+        self.assertEqual([c for c in calls if c != "SimulkaText"],
+                         [a.__name__ for a in g.Sim._phone_affordances] + ["phone_" + m for m in mods])
+        self.assertEqual(self.TEXT in g.phone(g.ALEX)["phone_Social"], ours)
+
+    def test_another_mod_wraps_once_after_us(self):
+        """Ours goes around it after the next loading screen, and stays there."""
+        self.other_mods()
+        self.wrap("Other")
+        for layers in (1, 2, 2, 2):
+            self.assert_once(["Other"])
+            self.assertEqual(self.layers(), (layers, layers))
+            g.load_zone()
+
+    def test_another_mod_wraps_after_each_loading_screen(self):
+        for first in (True, False):
+            with self.subTest(before_ours=first):
+                self.other_mods()
+                mods = []
+                for n in range(4):
+                    for step in ((lambda: self.wrap("Mod%d" % n), g.load_zone) if first else
+                                 (g.load_zone, lambda: self.wrap("Mod%d" % n))):
+                        step()
+                    mods.append("Mod%d" % n)
+                    self.assert_once(mods)
+                    layers = n + 2 if first else n + 1                 # one for each time it was around ours
+                    self.assertEqual(self.layers(), (layers, layers))
+
+    def test_many_layers(self):
+        """A long evening with a mod that wraps after each loading screen: still right, and not slow."""
+        self.other_mods()
+        mods = ["Mod%d" % n for n in range(100)]
+        for name in mods:
+            self.wrap(name)
+            g.load_zone()
+        self.assertEqual(self.layers(), (101, 101))
+        start = time.time()
+        self.assert_once(mods)
+        self.assertLess(time.time() - start, 3)
+
+    def test_many_layers_around_an_error(self):
+        """The game's function fails with a TypeError: each layer hands it on, and doesn't ask again."""
+        self.other_mods()
+        asked = []
+
+        def broken(sim, context=None):
+            asked.append(sim)
+            if len(asked) > 1:
+                raise RuntimeError("asked again")      # or this test would never end
+            raise TypeError("broken")
+
+        def plain(below):
+            return lambda sim, context=None: below.__get__(sim, type(sim))(context)
+        g.ScriptObject.super_affordances = broken
+        for _ in range(100):
+            interactions.install()
+            g.ScriptObject.super_affordances = plain(g.ScriptObject.__dict__["super_affordances"])
+        interactions.install()
+        with self.assertRaisesRegex(TypeError, "broken"):
+            g.pie_menu(g.ALEX, g.MIA)
+        self.assertEqual(len(asked), 1)
+
+    def test_installing_asks_nobody(self):
+        """SIM-050: a loading screen calls neither the game's functions nor another mod's."""
+        self.other_mods()
+        asked = []
+
+        def change(call, key, context):
+            asked.append(key)
+            return call()
+        for _ in range(3):
+            self.wrap_oddly(change)
+            g.load_zone()
+            g.load_zone()
+        self.assertEqual(asked, [])
+        self.assert_once([])
+        self.assertNotEqual(asked, [])
+
+    def test_another_mod_that_needs_a_click(self):
+        """It fails without a real click: our options are there, once."""
+        self.other_mods()
+        self.wrap("Other", careless=True)
+        for _ in range(4):
+            g.load_zone()
+            self.assert_once(["Other"])
+            self.assertEqual(self.layers(), (2, 2))
+
+    def test_another_mod_replaces_the_functions(self):
+        menu, phone = self.other_mods()
+        for _ in range(3):
+            self.wrap("Other", menu, phone)
+            self.assert_once(["Other"], ours=False)
+            g.load_zone()
+            self.assert_once(["Other"])
+            self.assertEqual(self.layers(), (1, 1))
+            g.load_zone()
+            self.assert_once(["Other"])
+
+    def wrap_oddly(self, change):
+        """A mod that adds nothing, but hands on what is there in its own way: change(call, key, context)."""
+        menu, phone = g.ScriptObject.__dict__["super_affordances"], g.Sim.potential_phone_interactions
+
+        @g.flexmethod
+        def super_affordances(cls, inst, context=None):
+            return change(lambda: menu.__get__(inst, cls)(context), ("menu", inst or cls), context)
+
+        def potential_phone_interactions(sim, context, **kwargs):
+            return change(lambda: phone(sim, context, **kwargs), ("phone", sim), context)
+        g.ScriptObject.super_affordances = super_affordances
+        g.Sim.potential_phone_interactions = potential_phone_interactions
+
+    def test_other_mods_with_odd_ways(self):
+        def fails_at_the_end(call, key, context):
+            for x in call():
+                yield x
+            context.source
+        for name, change in (("generator", lambda call, key, context: (x for x in call())),
+                             ("list", lambda call, key, context: list(call())),
+                             ("nothing without a click", lambda call, key, context: call() if context else ()),
+                             ("None without a click", lambda call, key, context: call() if context else None),
+                             ("fails at the end", fails_at_the_end)):
+            for again in (False, True):
+                with self.subTest(name, again=again):
+                    self.other_mods()
+                    self.wrap_oddly(change)
+                    for _ in range(4):
+                        g.load_zone()
+                        self.assert_once([])
+                        if again:
+                            self.wrap_oddly(change)
+                            self.assert_once([])
+
+    def test_another_mod_that_remembers_the_options(self):
+        """It asks once for each Sim and keeps the answer: the game's own options must be in it."""
+        self.other_mods()
+        kept = {}
+
+        def change(call, key, context):
+            if key not in kept:
+                kept[key] = tuple(call())
+            return kept[key]
+        self.wrap_oddly(change)
+        for _ in range(3):
+            g.load_zone()
+            self.assert_once([])
+            self.assertIn(g.VanillaSocial, g.pie_menu(g.ALEX, g.ALEX))
+
+    def test_menu_when_nobody_is_played_while_loading(self):
+        self.other_mods()
+        self.wrap("Other")
+        with mock.patch.object(g.ALEX, "sim", None):
+            g.load_zone()
+            g.load_zone()
+        self.assert_once(["Other"])
+
+    def test_layers_on_everything_you_can_click(self):
+        """Your own Sim, a pet and things, with a mod that wraps after each loading screen."""
+        self.other_mods()
+        chair, mods = g.GameObject(), []
+        for n in range(4):
+            mods.append("Mod%d" % n)
+            self.wrap(mods[-1])
+            g.load_zone()
+            self.assert_once(mods)
+            self.assertEqual(self.seen(g.ALEX), {"Simulka AI": self.ON_YOURSELF})
+            self.assertEqual(self.seen(g.DOG), {})
+            self.assertEqual(list(chair.super_affordances()), [g.VanillaSocial])
+            self.assertEqual(list(g.Sim.super_affordances()), [g.VanillaSocial])
+
+    def test_another_mod_uses_another_kind_of_function(self):
+        """A plain function, a class method or a prepared one in the place of the game's."""
+        def plain(sim, context=None):
+            return [g.VanillaSocial]
+        for kind in (plain, classmethod(plain), functools.partialmethod(plain)):
+            with self.subTest(kind=type(kind).__name__):
+                self.other_mods()
+                g.ScriptObject.super_affordances = kind
+                for _ in range(3):
+                    g.load_zone()
+                    self.assert_once([])
+                    self.assertEqual(list(g.Sim.super_affordances()), [g.VanillaSocial])
+
+    def test_the_error_of_another_mod_keeps_its_own_words(self):
+        """Or its author looks for the mistake in the wrong place."""
+        def broken(cls, inst, context=None):
+            raise TypeError("the other mod's mistake")
+        self.other_mods()
+        g.ScriptObject.super_affordances = g.flexmethod(broken)
+        g.load_zone()
+        for target in (g.MIA.sim, g.GameObject()):
+            with self.assertRaisesRegex(TypeError, "the other mod's mistake"):
+                list(target.super_affordances())
+
+    def test_answer_when_both_sims_were_deleted_meanwhile(self):
+        """In the same save it's shown; in another one it isn't."""
+        self.addCleanup(self.finish)
+        for slot, shown in ((7, ["Hello", "Hi"]), (44, [])):
+            for kind in ("talk", "text"):
+                with self.subTest(slot=slot, kind=kind):
+                    self.fresh_memory()
+                    self.play(7)
+                    g.load_zone()
+                    if kind == "talk":
+                        slow = self.asked()
+                    else:
+                        slow = self.slow_ai()
+                        flows.start_text(g.ALEX, g.MIA)
+                        g.SHOWN[-1].type_and_ok("Hello")
+                        slow.wait_for('"Hello"')
+                        del g.SHOWN[:]
+                    manager = sys.modules["services"].sim_info_manager()
+                    manager.get_all, manager.get = lambda: [g.BELLA, g.DOG], lambda sim_id: None
+                    self.play(slot)
+                    with mock.patch.object(sys.modules["services"], "sim_info_manager", lambda: manager):
+                        g.load_zone()
+                        slow.answer('"Hello"', '{"reply": "Hi"}')
+                        self.assertEqual(self.deliver(), shown)
+                    self.assertEqual(self.said("7"), ["Hello", "Hi"])
 
     # ------------------------------------------------------------ SIM-048: forgotten stays forgotten
     def test_forgotten_only_memory_stays_forgotten(self):
